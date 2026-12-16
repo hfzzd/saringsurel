@@ -1,0 +1,239 @@
+"""Analisis header dan hasil autentikasi (SPF/DKIM/DMARC).
+
+Semua pemeriksaan offline: yang dibaca hanya header yang sudah ada di
+berkas .eml. Hasil Authentication-Results adalah catatan server penerima
+saat email datang — SaringSurel menafsirkannya, bukan memverifikasi ulang
+ke DNS.
+"""
+
+import re
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+
+from .model import Temuan
+from .parser import domain_message_id
+
+# Merek yang sering dipalsukan + domain resminya (sebagian; diperluas Day-2
+# bersama analisis tautan lookalike).
+MEREK = {
+    "bca": ["bca.co.id", "klikbca.com"],
+    "bri": ["bri.co.id"],
+    "mandiri": ["bankmandiri.co.id", "mandiri.co.id"],
+    "bni": ["bni.co.id"],
+    "ovo": ["ovo.id"],
+    "dana": ["dana.id"],
+    "gopay": ["gopay.co.id", "gojek.com"],
+    "shopee": ["shopee.co.id", "shopee.com"],
+    "tokopedia": ["tokopedia.com"],
+    "pln": ["pln.co.id"],
+    "telkomsel": ["telkomsel.com"],
+    "microsoft": ["microsoft.com", "outlook.com"],
+    "google": ["google.com", "gmail.com"],
+    "paypal": ["paypal.com"],
+    "apple": ["apple.com", "icloud.com"],
+    "netflix": ["netflix.com"],
+}
+
+DOMAIN_FREEMAIL = {
+    "gmail.com", "yahoo.com", "yahoo.co.id", "outlook.com", "hotmail.com",
+    "live.com", "icloud.com", "proton.me", "protonmail.com", "aol.com",
+    "mail.com", "yandex.com", "zoho.com",
+}
+
+
+def _domain_resmi(domain, resmi):
+    return any(domain == d or domain.endswith("." + d) for d in resmi)
+
+
+def _domain_sama(a, b):
+    """Sama persis, atau satu subdomain dari yang lain (mail.x vs x)."""
+    if not a or not b:
+        return False
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
+def parse_autentikasi(daftar_mentah):
+    """Ambil hasil spf/dkim/dmarc dari Authentication-Results.
+
+    Mengembalikan dict {"spf": "pass"|"fail"|..., ...}; hanya mekanisme
+    yang benar-benar tercatat. Hasil pertama yang ditemukan dipakai.
+    """
+    hasil = {}
+    for mentah in daftar_mentah or []:
+        for mekanisme in ("spf", "dkim", "dmarc"):
+            if mekanisme in hasil:
+                continue
+            cocok = re.search(
+                r"\b%s\s*=\s*([a-z]+)" % mekanisme, mentah, re.IGNORECASE)
+            if cocok:
+                hasil[mekanisme] = cocok.group(1).lower()
+    return hasil
+
+
+def _cek_autentikasi(surel, temuan):
+    if not surel.autentikasi:
+        temuan.append(Temuan(
+            "auth-tidak-ada", "rendah",
+            "Tidak ada catatan Authentication-Results",
+            "Server penerima tidak mencatat hasil SPF/DKIM/DMARC di berkas "
+            "ini, jadi keaslian pengirim tidak bisa dinilai dari header. "
+            "Ini wajar untuk email internal lama, tapi patut waspada bila "
+            "isinya meminta data atau uang."))
+        return
+    hasil = parse_autentikasi(surel.autentikasi)
+    nama = {"spf": "SPF", "dkim": "DKIM", "dmarc": "DMARC"}
+    for mekanisme in ("spf", "dkim", "dmarc"):
+        nilai = hasil.get(mekanisme)
+        if nilai is None:
+            continue
+        if nilai == "pass":
+            continue
+        if nilai in ("fail", "hardfail"):
+            temuan.append(Temuan(
+                "auth-%s-gagal" % mekanisme, "tinggi",
+                "%s gagal" % nama[mekanisme],
+                "Pemeriksaan %s oleh server penerima hasilnya gagal — "
+                "pengirim tidak terbukti berhak memakai domain ini. "
+                "Tanda kuat pemalsuan pengirim (spoofing)." % nama[mekanisme],
+                bukti="%s=%s" % (mekanisme, nilai)))
+        elif nilai in ("softfail", "neutral", "none", "temperror", "permerror"):
+            temuan.append(Temuan(
+                "auth-%s-lemah" % mekanisme, "sedang",
+                "%s tidak meyakinkan (%s)" % (nama[mekanisme], nilai),
+                "Hasil %s bukan \"pass\", jadi domain pengirim belum "
+                "terbukti asli. Jangan langsung percaya isi emailnya."
+                % nama[mekanisme],
+                bukti="%s=%s" % (mekanisme, nilai)))
+
+
+def _cek_alamat(surel, temuan):
+    pengirim = surel.pengirim
+    if not pengirim.alamat:
+        temuan.append(Temuan(
+            "pengirim-kosong", "tinggi",
+            "Header From tidak terbaca",
+            "Email tanpa alamat pengirim yang jelas tidak wajar untuk "
+            "email resmi. Perlakukan isinya sebagai mencurigakan."))
+        return
+
+    if surel.return_path.alamat and not _domain_sama(
+            surel.return_path.domain, pengirim.domain):
+        temuan.append(Temuan(
+            "return-path-beda", "sedang",
+            "Return-Path berbeda domain dengan From",
+            "Balasan gagal-kirim (bounce) diarahkan ke domain lain dari "
+            "pengirim yang tampil. Bisa sah untuk layanan kirim massal, "
+            "tapi juga pola umum email palsu.",
+            bukti="From %s, Return-Path %s"
+                  % (pengirim.domain, surel.return_path.domain)))
+
+    if surel.balas_ke.alamat and not _domain_sama(
+            surel.balas_ke.domain, pengirim.domain):
+        temuan.append(Temuan(
+            "reply-to-beda", "sedang",
+            "Reply-To berbeda domain dengan From",
+            "Kalau kamu membalas, balasanmu pergi ke domain lain, bukan "
+            "ke pengirim yang tampil. Penipu memakai ini untuk menerima "
+            "balasan korban tanpa menguasai domain aslinya.",
+            bukti="From %s, Reply-To %s"
+                  % (pengirim.domain, surel.balas_ke.domain)))
+
+    # Nama tampilan menyebut merek, tapi domainnya bukan domain resmi.
+    nama = pengirim.nama.lower()
+    for merek, resmi in MEREK.items():
+        if re.search(r"\b%s\b" % re.escape(merek), nama) and not _domain_resmi(
+                pengirim.domain, resmi):
+            temuan.append(Temuan(
+                "nama-merek-domain-asing", "tinggi",
+                "Nama pengirim mengaku %s, domainnya bukan resmi"
+                % merek.upper(),
+                "Nama tampilan bisa ditulis bebas oleh pengirim; yang "
+                "menentukan asal email adalah domainnya. Domain %s bukan "
+                "domain resmi %s." % (pengirim.domain, merek.upper()),
+                bukti=str(pengirim)))
+            break
+
+    # Nama tampilan berupa alamat email lain (trik menyembunyikan alamat asli).
+    cocok = re.search(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)", pengirim.nama)
+    if cocok and not _domain_sama(cocok.group(1).lower(), pengirim.domain):
+        temuan.append(Temuan(
+            "nama-berupa-email-lain", "tinggi",
+            "Nama tampilan berisi alamat email lain",
+            "Nama pengirim ditulis menyerupai alamat email resmi supaya "
+            "terlihat meyakinkan, padahal alamat aslinya berbeda.",
+            bukti=str(pengirim)))
+
+    if pengirim.domain in DOMAIN_FREEMAIL and any(
+            re.search(r"\b%s\b" % re.escape(m), nama) for m in MEREK):
+        # Sudah tertangkap temuan merek di atas bila domain bukan resmi;
+        # temuan ini hanya penegas konteks freemail bila belum ada.
+        if not any(t.kode == "nama-merek-domain-asing" for t in temuan):
+            temuan.append(Temuan(
+                "merek-dari-freemail", "sedang",
+                "Mengaku merek resmi dari email gratisan",
+                "Perusahaan resmi tidak mengirim pemberitahuan penting "
+                "dari alamat email gratisan.",
+                bukti=str(pengirim)))
+
+
+def _cek_lainnya(surel, temuan, sekarang):
+    if not surel.diterima:
+        temuan.append(Temuan(
+            "received-tidak-ada", "rendah",
+            "Tidak ada header Received",
+            "Jejak perjalanan email antar-server tidak tercatat. Wajar "
+            "untuk berkas hasil ekspor tertentu, tapi mengurangi bahan "
+            "untuk menilai asal email."))
+
+    domain_mid = domain_message_id(surel.message_id)
+    if domain_mid and surel.pengirim.domain and not _domain_sama(
+            domain_mid, surel.pengirim.domain):
+        temuan.append(Temuan(
+            "message-id-beda", "rendah",
+            "Domain Message-ID berbeda dengan From",
+            "Message-ID biasanya dibuat server pengirim dari domainnya "
+            "sendiri. Perbedaan ini bisa sah (layanan kirim pihak "
+            "ketiga), tapi menambah keraguan.",
+            bukti="Message-ID @%s, From %s" % (domain_mid, surel.pengirim.domain)))
+
+    if not surel.tanggal:
+        temuan.append(Temuan(
+            "tanggal-tidak-ada", "rendah",
+            "Tidak ada header Date",
+            "Email resmi hampir selalu punya tanggal kirim. Ketiadaannya "
+            "menandakan email dibuat alat yang tidak rapi."))
+    else:
+        try:
+            tanggal = parsedate_to_datetime(surel.tanggal)
+        except (TypeError, ValueError):
+            tanggal = None
+        if tanggal is None:
+            temuan.append(Temuan(
+                "tanggal-tidak-valid", "rendah",
+                "Header Date tidak valid",
+                "Tanggal kirim tidak bisa dibaca sebagai tanggal yang sah.",
+                bukti=surel.tanggal))
+        else:
+            if tanggal.tzinfo is None:
+                tanggal = tanggal.replace(tzinfo=timezone.utc)
+            if tanggal > sekarang + timedelta(days=1):
+                temuan.append(Temuan(
+                    "tanggal-masa-depan", "sedang",
+                    "Tanggal kirim di masa depan",
+                    "Tanggal email lebih dari sehari di depan waktu "
+                    "sekarang — jam server pengirim salah, atau header "
+                    "diutak-atik.",
+                    bukti=surel.tanggal))
+
+
+def analisis_header(surel, sekarang=None):
+    """Jalankan semua pemeriksaan header; kembalikan list[Temuan]."""
+    if sekarang is None:
+        sekarang = datetime.now(timezone.utc)
+    temuan = []
+    _cek_autentikasi(surel, temuan)
+    _cek_alamat(surel, temuan)
+    _cek_lainnya(surel, temuan, sekarang)
+    urutan = {"tinggi": 0, "sedang": 1, "rendah": 2}
+    temuan.sort(key=lambda t: urutan.get(t.tingkat, 3))
+    return temuan
