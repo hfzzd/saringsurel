@@ -1,0 +1,30 @@
+From: BCA <bca.resmi@gmail.com>
+To: nasabah@example.com
+Reply-To: <balas@bca-aman.example>
+Return-Path: <bounce@bca-aman.example>
+Subject: Penting: akun BCA Anda akan diblokir hari ini
+Date: Thu, 17 Dec 2026 07:00:00 +0700
+Message-ID: <contoh-phishing-001@gmail.com>
+Received: from mail.gmail.com by mx.example.com
+Authentication-Results: mx.example.com; spf=fail smtp.mailfrom=gmail.com; dkim=none; dmarc=fail header.from=gmail.com
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+CONTOH FIKTIF untuk bahan belajar dan pengujian SaringSurel.
+Email, alamat, dan tautan di bawah ini tidak nyata — jangan ditiru
+untuk menipu siapa pun.
+
+Nasabah yang terhormat,
+
+Kami mendeteksi aktivitas mencurigakan pada akun BCA Anda. Akun Anda
+akan diblokir hari ini juga apabila Anda tidak segera melakukan
+verifikasi ulang.
+
+Segera buka tautan berikut dan masukkan data kartu serta PIN Anda:
+https://bca-aman.example/verifikasi
+
+Apabila Anda tidak melakukan verifikasi dalam 1x24 jam, akun Anda
+akan dinonaktifkan secara permanen.
+
+Terima kasih,
+Tim Keamanan BCA

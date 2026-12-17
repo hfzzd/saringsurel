@@ -1,0 +1,28 @@
+From: BCA <halo@bca.co.id>
+To: nasabah@example.com
+Reply-To: <halo@bca.co.id>
+Return-Path: <bounce@bca.co.id>
+Subject: Pemberitahuan pemeliharaan layanan terjadwal
+Date: Thu, 17 Dec 2026 07:00:00 +0700
+Message-ID: <contoh-resmi-001@bca.co.id>
+Received: from mail.bca.co.id by mx.example.com
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=bca.co.id; dkim=pass header.d=bca.co.id; dmarc=pass header.from=bca.co.id
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+CONTOH FIKTIF untuk bahan belajar dan pengujian SaringSurel.
+Isi email ini bukan pemberitahuan resmi dari BCA.
+
+Nasabah yang terhormat,
+
+Kami informasikan bahwa layanan perbankan elektronik akan menjalani
+pemeliharaan terjadwal pada Minggu dini hari pukul 01.00-03.00 WIB.
+Selama pemeliharaan, sebagian layanan mungkin tidak dapat diakses.
+
+BCA tidak pernah meminta PIN, kata sandi, atau kode OTP melalui
+email. Abaikan email yang meminta data tersebut, dari alamat mana pun.
+
+Terima kasih atas kepercayaan Anda.
+
+Salam,
+Halo BCA
