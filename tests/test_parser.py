@@ -104,3 +104,35 @@ class TestParser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSemuaBagianIsi(unittest.TestCase):
+    def test_semua_bagian_teks_dan_html_disimpan(self):
+        eml = (
+            "From: a@example.com\r\nTo: b@example.com\r\nSubject: x\r\n"
+            "MIME-Version: 1.0\r\n"
+            'Content-Type: multipart/alternative; boundary="B"\r\n\r\n'
+            "--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+            "<p>pertama</p>\r\n"
+            "--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+            "<p>kedua</p>\r\n"
+            "--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+            "teks satu\r\n"
+            "--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+            "teks dua\r\n--B--\r\n").encode("utf-8")
+        surel = parse_bytes(eml)
+        self.assertEqual(len(surel.isi_html_semua), 2)
+        self.assertIn("kedua", surel.isi_html_semua[1])
+        self.assertEqual(len(surel.isi_teks_semua), 2)
+        self.assertIn("teks dua", surel.isi_teks_semua[1])
+        # Field lama tetap bagian pertama (kompatibilitas).
+        self.assertEqual(surel.isi_html, surel.isi_html_semua[0])
+        self.assertEqual(surel.isi_teks, surel.isi_teks_semua[0])
+
+    def test_semua_alamat_reply_to_disimpan(self):
+        eml = EMAIL_SEDERHANA.replace(
+            b"Reply-To: <balas@bca.co.id>",
+            b"Reply-To: halo@bca.co.id, penipu@evil.example")
+        surel = parse_bytes(eml)
+        self.assertEqual([a.alamat for a in surel.balas_ke_semua],
+                         ["halo@bca.co.id", "penipu@evil.example"])

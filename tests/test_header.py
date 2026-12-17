@@ -168,3 +168,55 @@ class TestLainnya(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRegresiAudit17Des(unittest.TestCase):
+    """Celah false-negative audit sore 17 Des 2026."""
+
+    AUTH_GMAIL = ("mx.example.com; spf=pass smtp.mailfrom=gmail.com; "
+                  "dkim=pass header.d=gmail.com; "
+                  "dmarc=pass header.from=gmail.com")
+
+    def test_merek_ditempel_tanpa_spasi(self):
+        for nama in ("BankBCA", "BCAofficial", "klikBCA", "myBCA",
+                     "B.C.A", "BRImo", "MandiriOnline"):
+            surel = buat_surel(pengirim="%s <penipu@gmail.com>" % nama,
+                               auth=self.AUTH_GMAIL,
+                               message_id="<abc@gmail.com>")
+            temuan = kode_temuan(surel)
+            self.assertIn("nama-merek-domain-asing", temuan, nama)
+            self.assertEqual(temuan["nama-merek-domain-asing"].tingkat,
+                             "tinggi", nama)
+
+    def test_nama_mirip_merek_tidak_salah_tuduh(self):
+        for nama, alamat, auth, mid in (
+                ("Brian", "brian@gmail.com", self.AUTH_GMAIL,
+                 "<abc@gmail.com>"),
+                ("Danamon", "halo@danamon.co.id",
+                 "mx.example.com; spf=pass smtp.mailfrom=danamon.co.id; "
+                 "dkim=pass header.d=danamon.co.id; "
+                 "dmarc=pass header.from=danamon.co.id",
+                 "<abc@danamon.co.id>")):
+            surel = buat_surel(pengirim="%s <%s>" % (nama, alamat),
+                               auth=auth, message_id=mid)
+            self.assertEqual(
+                analisis_header(surel, sekarang=SEKARANG), [], nama)
+
+    def test_reply_to_kedua_diperiksa(self):
+        surel = buat_surel(
+            tambahan="Reply-To: halo@bca.co.id, penipu@evil.example")
+        self.assertIn("reply-to-beda", kode_temuan(surel))
+
+    def test_return_path_kedua_diperiksa(self):
+        surel = buat_surel(
+            tambahan="Return-Path: <bounce@bca.co.id>\r\n"
+                     "Return-Path: <bounce@evil.example>")
+        self.assertIn("return-path-beda", kode_temuan(surel))
+
+    def test_auth_pass_tanpa_domain_pendamping_rendah(self):
+        surel = buat_surel(
+            auth="mx.example.com; spf=pass; dkim=pass; dmarc=pass")
+        temuan = kode_temuan(surel)
+        for mekanisme in ("spf", "dkim", "dmarc"):
+            kode = "auth-%s-tanpa-domain" % mekanisme
+            self.assertEqual(temuan[kode].tingkat, "rendah", kode)
