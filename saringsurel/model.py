@@ -46,8 +46,10 @@ class Surel:
 
     pengirim: Alamat = field(default_factory=Alamat)
     penerima: list = field(default_factory=list)      # list[Alamat]
-    balas_ke: Alamat = field(default_factory=Alamat)  # Reply-To
+    balas_ke: Alamat = field(default_factory=Alamat)  # Reply-To pertama
+    balas_ke_semua: list = field(default_factory=list)  # semua Reply-To
     return_path: Alamat = field(default_factory=Alamat)
+    return_path_semua: list = field(default_factory=list)
     subjek: str = ""
     tanggal: str = ""                                  # header Date mentah
     message_id: str = ""

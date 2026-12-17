@@ -143,7 +143,18 @@ def _cek_autentikasi(surel, temuan):
         if nilai == "pass":
             # "pass" milik domain lain bukan bukti pengirim ini asli:
             # yang diautentikasi domain pendampingnya, bukan From-nya.
-            if (domain_pendamping and domain_from
+            if not domain_pendamping:
+                # "pass" tanpa domain pendamping tidak bisa diverifikasi
+                # keselarasan-nya dengan From; jangan dianggap bersih.
+                temuan.append(Temuan(
+                    "auth-%s-tanpa-domain" % mekanisme, "rendah",
+                    "%s lolos tanpa domain pendamping" % nama[mekanisme],
+                    "Hasil %s memang \"pass\", tapi catatan server tidak "
+                    "menyebut domain yang diautentikasi, jadi keselarasan "
+                    "dengan domain pengirim %s tidak bisa diverifikasi."
+                    % (nama[mekanisme], domain_from or "(tidak terbaca)"),
+                    bukti="%s=pass tanpa domain pendamping" % mekanisme))
+            elif (domain_from
                     and not _domain_sama(domain_pendamping, domain_from)):
                 temuan.append(Temuan(
                     "auth-%s-domain-lain" % mekanisme, "tinggi",
@@ -175,6 +186,47 @@ def _cek_autentikasi(surel, temuan):
                 bukti="%s=%s" % (mekanisme, nilai)))
 
 
+# Afiks yang sering ditempel ke nama merek untuk menyamar: "BankBCA",
+# "klikBCA", "BRImo", "MandiriOnline". Pencocokan harus persis merek
+# setelah afiks dibuang -- substring mentah akan salah menuduh nama
+# orang/usaha lain ("Brian" mengandung "bri", "Danamon" mengandung "dana").
+_AFIKS_MEREK = ("official", "support", "resmi", "admin", "online", "bank",
+                "klik", "info", "care", "cs", "my", "mo", "e")
+
+
+def _token_mengaku_merek(token, merek):
+    """True bila token persis merek, boleh ditempel afiks umum."""
+    if token == merek:
+        return True
+    sisa = [token]
+    for afiks in _AFIKS_MEREK:
+        if token.startswith(afiks) and len(token) > len(afiks):
+            sisa.append(token[len(afiks):])
+        if token.endswith(afiks) and len(token) > len(afiks):
+            sisa.append(token[:-len(afiks)])
+    for calon in sisa:
+        if calon == merek:
+            return True
+        for afiks in _AFIKS_MEREK:
+            if calon.startswith(afiks) and calon[len(afiks):] == merek:
+                return True
+            if calon.endswith(afiks) and calon[:-len(afiks)] == merek:
+                return True
+    return False
+
+
+def _mengaku_merek(nama, merek):
+    """Nama tampilan mengaku merek, termasuk yang ditempel/dipisah-pisah.
+
+    Token diperiksa satu-satu ("CS BCA Resmi") dan gabungannya juga
+    ("B.C.A" -> "bca", "Bank BCA" -> "bankbca").
+    """
+    token = re.findall(r"[a-z0-9]+", (nama or "").lower())
+    if any(_token_mengaku_merek(t, merek) for t in token):
+        return True
+    return bool(token) and _token_mengaku_merek("".join(token), merek)
+
+
 def _cek_alamat(surel, temuan):
     pengirim = surel.pengirim
     if not pengirim.alamat:
@@ -185,32 +237,35 @@ def _cek_alamat(surel, temuan):
             "email resmi. Perlakukan isinya sebagai mencurigakan."))
         return
 
-    if surel.return_path.alamat and not _domain_sama(
-            surel.return_path.domain, pengirim.domain):
-        temuan.append(Temuan(
-            "return-path-beda", "sedang",
-            "Return-Path berbeda domain dengan From",
-            "Balasan gagal-kirim (bounce) diarahkan ke domain lain dari "
-            "pengirim yang tampil. Bisa sah untuk layanan kirim massal, "
-            "tapi juga pola umum email palsu.",
-            bukti="From %s, Return-Path %s"
-                  % (pengirim.domain, surel.return_path.domain)))
-
-    if surel.balas_ke.alamat and not _domain_sama(
-            surel.balas_ke.domain, pengirim.domain):
-        temuan.append(Temuan(
-            "reply-to-beda", "sedang",
-            "Reply-To berbeda domain dengan From",
-            "Kalau kamu membalas, balasanmu pergi ke domain lain, bukan "
-            "ke pengirim yang tampil. Penipu memakai ini untuk menerima "
-            "balasan korban tanpa menguasai domain aslinya.",
-            bukti="From %s, Reply-To %s"
-                  % (pengirim.domain, surel.balas_ke.domain)))
+    # SEMUA alamat Return-Path/Reply-To diperiksa: alamat pertama yang
+    # resmi tidak boleh menyembunyikan alamat kedua milik penipu.
+    for daftar, tunggal, kode, judul, penjelasan in (
+            (surel.return_path_semua, surel.return_path, "return-path-beda",
+             "Return-Path berbeda domain dengan From",
+             "Balasan gagal-kirim (bounce) diarahkan ke domain lain dari "
+             "pengirim yang tampil. Bisa sah untuk layanan kirim massal, "
+             "tapi juga pola umum email palsu."),
+            (surel.balas_ke_semua, surel.balas_ke, "reply-to-beda",
+             "Reply-To berbeda domain dengan From",
+             "Kalau kamu membalas, balasanmu pergi ke domain lain, bukan "
+             "ke pengirim yang tampil. Penipu memakai ini untuk menerima "
+             "balasan korban tanpa menguasai domain aslinya.")):
+        alamat_semua = daftar or ([tunggal] if tunggal.alamat else [])
+        beda = sorted({a.domain for a in alamat_semua
+                       if a.alamat and not _domain_sama(a.domain,
+                                                        pengirim.domain)})
+        if beda:
+            temuan.append(Temuan(
+                kode, "sedang", judul, penjelasan,
+                bukti="From %s, %s %s" % (
+                    pengirim.domain,
+                    "Return-Path" if kode == "return-path-beda" else "Reply-To",
+                    ", ".join(beda))))
 
     # Nama tampilan menyebut merek, tapi domainnya bukan domain resmi.
     nama = pengirim.nama.lower()
     for merek, resmi in MEREK.items():
-        if re.search(r"\b%s\b" % re.escape(merek), nama) and not _domain_resmi(
+        if _mengaku_merek(nama, merek) and not _domain_resmi(
                 pengirim.domain, resmi):
             temuan.append(Temuan(
                 "nama-merek-domain-asing", "tinggi",
@@ -233,7 +288,7 @@ def _cek_alamat(surel, temuan):
             bukti=str(pengirim)))
 
     if pengirim.domain in DOMAIN_FREEMAIL and any(
-            re.search(r"\b%s\b" % re.escape(m), nama) for m in MEREK):
+            _mengaku_merek(nama, m) for m in MEREK):
         # Sudah tertangkap temuan merek di atas bila domain bukan resmi;
         # temuan ini hanya penegas konteks freemail bila belum ada.
         if not any(t.kode == "nama-merek-domain-asing" for t in temuan):
