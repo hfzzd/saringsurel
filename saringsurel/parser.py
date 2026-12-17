@@ -82,15 +82,21 @@ def parse_bytes(data):
                     tipe=bagian.get_content_type(),
                     ukuran=len(payload),
                 ))
-            elif bagian.get_content_type() == "text/plain" and not surel.isi_teks:
-                surel.isi_teks = _teks_bagian(bagian)
-            elif bagian.get_content_type() == "text/html" and not surel.isi_html:
-                surel.isi_html = _teks_bagian(bagian)
+            elif bagian.get_content_type() == "text/plain":
+                # Simpan SEMUA bagian: analisis isi/tautan tidak boleh
+                # melewatkan bagian berikutnya yang mungkin dirender.
+                surel.isi_teks_semua.append(_teks_bagian(bagian))
+            elif bagian.get_content_type() == "text/html":
+                surel.isi_html_semua.append(_teks_bagian(bagian))
     else:
         if pesan.get_content_type() == "text/html":
-            surel.isi_html = _teks_bagian(pesan)
+            surel.isi_html_semua.append(_teks_bagian(pesan))
         else:
-            surel.isi_teks = _teks_bagian(pesan)
+            surel.isi_teks_semua.append(_teks_bagian(pesan))
+    if surel.isi_teks_semua:
+        surel.isi_teks = surel.isi_teks_semua[0]
+    if surel.isi_html_semua:
+        surel.isi_html = surel.isi_html_semua[0]
 
     return surel
 

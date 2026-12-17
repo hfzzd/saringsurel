@@ -55,8 +55,10 @@ class Surel:
     message_id: str = ""
     diterima: list = field(default_factory=list)       # header Received, urut berkas
     autentikasi: list = field(default_factory=list)    # Authentication-Results mentah
-    isi_teks: str = ""
-    isi_html: str = ""
+    isi_teks: str = ""   # bagian text/plain pertama (kompatibilitas)
+    isi_html: str = ""   # bagian text/html pertama (kompatibilitas)
+    isi_teks_semua: list = field(default_factory=list)  # semua text/plain
+    isi_html_semua: list = field(default_factory=list)  # semua text/html
     lampiran: list = field(default_factory=list)       # list[Lampiran]
     header: list = field(default_factory=list)         # list[(nama, nilai)]
 
