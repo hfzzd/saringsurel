@@ -52,22 +52,65 @@ def _domain_sama(a, b):
     return a == b or a.endswith("." + b) or b.endswith("." + a)
 
 
+# Properti pendamping tiap mekanisme: domain yang sebenarnya diautentikasi.
+# SPF mengautentikasi smtp.mailfrom (atau smtp.helo), DKIM header.d,
+# DMARC header.from. Hasil "pass" hanya berarti bila domain itu selaras
+# dengan domain From.
+_PROPERTI_DOMAIN = {
+    "spf": ("smtp.mailfrom", "smtp.helo"),
+    "dkim": ("header.d",),
+    "dmarc": ("header.from",),
+}
+
+
+def _domain_dari_nilai(nilai):
+    """Normalkan nilai properti (domain/alamat/<alamat>) menjadi domain."""
+    nilai = (nilai or "").strip().strip('"').strip("<>").strip().lower()
+    if "@" in nilai:
+        nilai = nilai.rsplit("@", 1)[1]
+    return nilai.strip(".").strip()
+
+
+def _parse_autentikasi_detail(daftar_mentah):
+    """Hasil spf/dkim/dmarc + domain pendampingnya.
+
+    Mengembalikan dict {mekanisme: (nilai, domain_pendamping)}; domain
+    pendamping kosong bila properti pendamping tidak tercatat. Hasil
+    pertama yang ditemukan dipakai.
+    """
+    detail = {}
+    for mentah in daftar_mentah or []:
+        cocok_semua = list(re.finditer(
+            r"\b(spf|dkim|dmarc)\s*=\s*([a-z]+)", mentah, re.IGNORECASE))
+        for i, cocok in enumerate(cocok_semua):
+            mekanisme = cocok.group(1).lower()
+            if mekanisme in detail:
+                continue
+            # Properti pendamping ada setelah hasil, sampai ";" berikutnya
+            # atau mekanisme berikutnya.
+            akhir = (cocok_semua[i + 1].start()
+                     if i + 1 < len(cocok_semua) else len(mentah))
+            potongan = mentah[cocok.end():akhir].split(";", 1)[0]
+            domain = ""
+            for properti in _PROPERTI_DOMAIN[mekanisme]:
+                cocok_prop = re.search(
+                    r"\b%s\s*=\s*\"?([^\"\s;()]+)\"?"
+                    % re.escape(properti), potongan, re.IGNORECASE)
+                if cocok_prop:
+                    domain = _domain_dari_nilai(cocok_prop.group(1))
+                    break
+            detail[mekanisme] = (cocok.group(2).lower(), domain)
+    return detail
+
+
 def parse_autentikasi(daftar_mentah):
     """Ambil hasil spf/dkim/dmarc dari Authentication-Results.
 
     Mengembalikan dict {"spf": "pass"|"fail"|..., ...}; hanya mekanisme
     yang benar-benar tercatat. Hasil pertama yang ditemukan dipakai.
     """
-    hasil = {}
-    for mentah in daftar_mentah or []:
-        for mekanisme in ("spf", "dkim", "dmarc"):
-            if mekanisme in hasil:
-                continue
-            cocok = re.search(
-                r"\b%s\s*=\s*([a-z]+)" % mekanisme, mentah, re.IGNORECASE)
-            if cocok:
-                hasil[mekanisme] = cocok.group(1).lower()
-    return hasil
+    return {mekanisme: nilai for mekanisme, (nilai, _domain)
+            in _parse_autentikasi_detail(daftar_mentah).items()}
 
 
 def _cek_autentikasi(surel, temuan):
@@ -80,13 +123,39 @@ def _cek_autentikasi(surel, temuan):
             "Ini wajar untuk email internal lama, tapi patut waspada bila "
             "isinya meminta data atau uang."))
         return
-    hasil = parse_autentikasi(surel.autentikasi)
+    detail = _parse_autentikasi_detail(surel.autentikasi)
     nama = {"spf": "SPF", "dkim": "DKIM", "dmarc": "DMARC"}
+    if not detail:
+        temuan.append(Temuan(
+            "auth-tanpa-hasil", "rendah",
+            "Authentication-Results tanpa hasil SPF/DKIM/DMARC",
+            "Header Authentication-Results ada, tapi isinya tidak memuat "
+            "hasil SPF, DKIM, maupun DMARC (misalnya hanya arc=pass), "
+            "jadi tetap tidak ada bukti autentikasi pengirim. Setara "
+            "tidak ada catatan autentikasi sama sekali.",
+            bukti="; ".join(surel.autentikasi)))
+        return
+    domain_from = surel.pengirim.domain
     for mekanisme in ("spf", "dkim", "dmarc"):
-        nilai = hasil.get(mekanisme)
-        if nilai is None:
+        if mekanisme not in detail:
             continue
+        nilai, domain_pendamping = detail[mekanisme]
         if nilai == "pass":
+            # "pass" milik domain lain bukan bukti pengirim ini asli:
+            # yang diautentikasi domain pendampingnya, bukan From-nya.
+            if (domain_pendamping and domain_from
+                    and not _domain_sama(domain_pendamping, domain_from)):
+                temuan.append(Temuan(
+                    "auth-%s-domain-lain" % mekanisme, "tinggi",
+                    "%s lolos untuk domain lain" % nama[mekanisme],
+                    "Hasil %s memang \\\"pass\\\", tapi untuk domain %s, "
+                    "bukan domain pengirim %s. Autentikasi domain lain "
+                    "tidak membuktikan email ini benar dari %s — pola "
+                    "ini dipakai untuk menyamar seolah terautentikasi."
+                    % (nama[mekanisme], domain_pendamping, domain_from,
+                       domain_from),
+                    bukti="%s=pass untuk %s, From %s"
+                          % (mekanisme, domain_pendamping, domain_from)))
             continue
         if nilai in ("fail", "hardfail"):
             temuan.append(Temuan(
