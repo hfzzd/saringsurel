@@ -1,7 +1,11 @@
 """CLI SaringSurel.
 
-Perintah Day-1:
+Perintah:
     saringsurel periksa berkas.eml [--json]
+
+Pemeriksaan menggabungkan analisis header/autentikasi, isi, dan
+tautan (Day-2). Lampiran baru dicatat metadata-nya; analisis lampiran
+menyusul Day-3.
 
 Kode keluar: 0 = risiko rendah/sedang, 1 = risiko tinggi (skor >= 50),
 2 = berkas tidak bisa dibaca / bukan .eml.
@@ -13,13 +17,15 @@ import sys
 
 from . import __version__
 from .header import analisis_header, parse_autentikasi
+from .isi import analisis_isi
 from .model import skor_risiko, tingkat_risiko
 from .parser import parse_berkas
+from .tautan import analisis_tautan, ekstrak_tautan
 
 LABEL_TINGKAT = {"tinggi": "TINGGI", "sedang": "SEDANG", "rendah": "rendah"}
 
 
-def hasil_periksa(surel, temuan):
+def hasil_periksa(surel, temuan, tautan=None):
     skor = skor_risiko(temuan)
     return {
         "pengirim": surel.pengirim.ke_dict(),
@@ -32,14 +38,16 @@ def hasil_periksa(surel, temuan):
         "autentikasi": parse_autentikasi(surel.autentikasi),
         "jumlah_lampiran": len(surel.lampiran),
         "lampiran": [l.ke_dict() for l in surel.lampiran],
+        "jumlah_tautan": len(tautan or []),
+        "tautan": [t.ke_dict() for t in tautan or []],
         "skor_risiko": skor,
         "tingkat_risiko": tingkat_risiko(skor),
         "temuan": [t.ke_dict() for t in temuan],
     }
 
 
-def tampil_teks(surel, temuan):
-    hasil = hasil_periksa(surel, temuan)
+def tampil_teks(surel, temuan, tautan=None):
+    hasil = hasil_periksa(surel, temuan, tautan)
     baris = []
     baris.append("Pengirim : %s" % surel.pengirim)
     if surel.penerima:
@@ -60,13 +68,24 @@ def tampil_teks(surel, temuan):
         baris.append("Lampiran : %d berkas (%s)" % (
             len(surel.lampiran),
             ", ".join(l.nama for l in surel.lampiran)))
+    if tautan:
+        baris.append("Tautan   : %d ditemukan" % len(tautan))
+        for t in tautan:
+            keterangan = t.domain or "tanpa domain"
+            if t.teks_anchor and t.teks_anchor != t.url:
+                keterangan += ', teks "%s"' % t.teks_anchor[:60]
+            baris.append("  - %s (%s)" % (t.url, keterangan))
+    else:
+        baris.append("Tautan   : tidak ada")
     baris.append("")
     baris.append("Skor risiko: %d/100 (%s)"
                  % (hasil["skor_risiko"], hasil["tingkat_risiko"]))
     if not temuan:
-        baris.append("Tidak ada temuan pada header. Tetap periksa isi dan "
-                     "tautannya sebelum bertindak — analisis isi menyusul "
-                     "di versi berikutnya.")
+        baris.append("Tidak ada temuan pada header, isi, dan tautan. "
+                     "Skor rendah bukan jaminan aman — tetap periksa "
+                     "pengirim dan tujuan tautannya sebelum bertindak. "
+                     "Lampiran belum dianalisis (menyusul Day-3), jadi "
+                     "jangan buka lampiran yang tidak kamu harapkan.")
     for t in temuan:
         baris.append("")
         baris.append("[%s] %s" % (LABEL_TINGKAT.get(t.tingkat, t.tingkat),
@@ -88,7 +107,7 @@ def buat_parser():
     sub = parser.add_subparsers(dest="perintah")
 
     p_periksa = sub.add_parser(
-        "periksa", help="periksa satu berkas .eml (header + autentikasi)")
+        "periksa", help="periksa satu berkas .eml (header + isi + tautan)")
     p_periksa.add_argument("berkas", help="path berkas .eml")
     p_periksa.add_argument("--json", action="store_true",
                            help="keluaran JSON untuk diolah program lain")
@@ -111,12 +130,16 @@ def main(argv=None):
               file=sys.stderr)
         return 2
 
-    temuan = analisis_header(surel)
+    tautan = ekstrak_tautan(surel)
+    temuan = (analisis_header(surel) + analisis_isi(surel)
+              + analisis_tautan(surel, tautan))
+    urutan = {"tinggi": 0, "sedang": 1, "rendah": 2}
+    temuan.sort(key=lambda t: urutan.get(t.tingkat, 3))
     if args.json:
-        print(json.dumps(hasil_periksa(surel, temuan),
+        print(json.dumps(hasil_periksa(surel, temuan, tautan),
                          ensure_ascii=False, indent=2))
     else:
-        print(tampil_teks(surel, temuan))
+        print(tampil_teks(surel, temuan, tautan))
     return 1 if skor_risiko(temuan) >= 50 else 0
 
 
