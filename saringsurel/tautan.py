@@ -10,7 +10,7 @@ import ipaddress
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from .header import MEREK, _mengaku_merek, _token_mengaku_merek
 from .model import Temuan
@@ -96,6 +96,10 @@ def _domain_dari_url(url):
 
 def _bersihkan_url(url):
     url = html.unescape((url or "").strip())
+    # Browser membuang tab/newline/karakter kontrol dari URL, jadi
+    # "java<TAB>script:..." tetap dijalankan sebagai javascript:.
+    # Normalkan dengan cara yang sama sebelum memeriksa skema.
+    url = "".join(c for c in url if ord(c) > 0x20 and ord(c) != 0x7F)
     # Tanda baca penutup kalimat bukan bagian URL.
     while url and url[-1] in ".,;:!?":
         url = url[:-1]
@@ -103,23 +107,40 @@ def _bersihkan_url(url):
 
 
 class _PengumpulAnchor(HTMLParser):
-    """Kumpulkan href + teks anchor dari <a>, action dari <form>."""
+    """Kumpulkan semua alamat yang bisa dituju dari HTML email.
+
+    Selain <a href> dan <form action>: <area href>, formaction pada
+    <button>/<input> (menimpa action form), <meta refresh> (pengalihan
+    otomatis), dan <base href> yang membuat href relatif menunjuk ke
+    domain asing.
+    """
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.hasil = []       # list[(href, teks_anchor)]
+        self.base = ""
         self._href = None
         self._teks = []
 
     def handle_starttag(self, tag, attrs):
         atribut = dict(attrs)
-        if tag == "a" and atribut.get("href"):
+        if tag == "base" and atribut.get("href") and not self.base:
+            self.base = atribut["href"]
+        elif tag == "meta" and (atribut.get("http-equiv", "")
+                                .strip().lower() == "refresh"):
+            cocok = re.search(r"url\s*=\s*['\"]?([^'\"\s;]+)",
+                              atribut.get("content", ""), re.IGNORECASE)
+            if cocok:
+                self.hasil.append((cocok.group(1), ""))
+        elif tag == "a" and atribut.get("href"):
             self._href = atribut["href"]
             self._teks = []
         elif tag in ("form", "area") and (atribut.get("action")
                                           or atribut.get("href")):
             self.hasil.append((atribut.get("action")
                                or atribut.get("href"), ""))
+        elif tag in ("button", "input") and atribut.get("formaction"):
+            self.hasil.append((atribut["formaction"], ""))
 
     def handle_data(self, data):
         if self._href is not None:
@@ -140,7 +161,9 @@ def ekstrak_tautan(surel):
     Fragment (#...), mailto:, dan tel: bukan tautan web, dilewati.
     """
     mentah = []  # list[(url, teks_anchor)]
-    for isi in surel.isi_teks_semua or []:
+    # Lampiran teks (SVG/.ics/vCard) juga bisa membawa tautan.
+    for isi in list(surel.isi_teks_semua or []) + \
+            list(getattr(surel, "isi_lain_semua", []) or []):
         for cocok in _REGEX_URL.finditer(isi or ""):
             mentah.append((cocok.group(0), ""))
     for isi in surel.isi_html_semua or []:
@@ -150,7 +173,13 @@ def ekstrak_tautan(surel):
             pengumpul.close()
         except Exception:
             pass
-        mentah.extend(pengumpul.hasil)
+        for href, anchor in pengumpul.hasil:
+            # href relatif + <base href> asing = tautan ke domain
+            # base itu; selesaikan seperti browser.
+            if pengumpul.base and href and not re.match(
+                    r"^[a-zA-Z][a-zA-Z0-9+.-]*:", href.strip()):
+                href = urljoin(pengumpul.base, href)
+            mentah.append((href, anchor))
         # URL telanjang di teks terlihat HTML (di luar anchor): buang
         # blok anchor/script/style dan semua tag dulu, agar teks anchor
         # (mis. "www.bca.co.id") tidak tercatat sebagai tautan kedua
