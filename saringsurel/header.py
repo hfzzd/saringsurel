@@ -7,6 +7,7 @@ ke DNS.
 """
 
 import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
@@ -187,41 +188,82 @@ def _cek_autentikasi(surel, temuan):
 
 
 # Afiks yang sering ditempel ke nama merek untuk menyamar: "BankBCA",
-# "klikBCA", "BRImo", "MandiriOnline". Pencocokan harus persis merek
-# setelah afiks dibuang -- substring mentah akan salah menuduh nama
-# orang/usaha lain ("Brian" mengandung "bri", "Danamon" mengandung "dana").
-_AFIKS_MEREK = ("official", "support", "resmi", "admin", "online", "bank",
-                "klik", "info", "care", "cs", "my", "mo", "e")
+# "klikBCA", "BRImo", "MandiriOnline", "haloBCA", "OVOIndonesia",
+# "DANAku". Pencocokan harus persis merek setelah afiks/angka dibuang --
+# substring mentah akan salah menuduh nama orang/usaha lain ("Brian"
+# mengandung "bri", "Danamon" mengandung "dana"). Afiks saja ("Halo",
+# "Indonesia") bukan mengaku merek.
+_AFIKS_MEREK = ("indonesia", "official", "support", "online", "resmi",
+                "admin", "bank", "halo", "klik", "info", "care", "cs",
+                "my", "mo", "ku", "e")
+
+# Huruf Kiril/Yunani yang bentuknya mirip Latin (homoglyph): "B\u0421A"
+# dengan \u0421 Kiril terlihat persis "BCA" di mata manusia, tapi beda
+# codepoint sehingga lolos pencocokan ASCII biasa. Kunci huruf kecil;
+# nama dinormalkan ke huruf kecil dulu sebelum dipetakan.
+_PETA_MIRIP = {
+    # Kiril: а е о р с х у к м н т в і ј ѕ һ
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0445": "x", "\u0443": "y", "\u043a": "k",
+    "\u043c": "m", "\u043d": "h", "\u0442": "t", "\u0432": "b",
+    "\u0456": "i", "\u0458": "j", "\u0455": "s", "\u04bb": "h",
+    "\u0434": "d",
+    # Yunani: α ε ι κ ν ο ρ τ υ χ ω
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+    "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
+    "\u03c5": "u", "\u03c7": "x", "\u03c9": "w",
+}
+
+# Karakter tak terlihat yang bisa diselipkan di tengah nama merek.
+_TANPA_LEBAR = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff\u00ad"), None)
+
+
+def _normalisasi_nama(nama):
+    """NFKC + buang zero-width + petakan homoglyph ke Latin + kecil."""
+    teks = unicodedata.normalize("NFKC", nama or "")
+    teks = teks.translate(_TANPA_LEBAR).lower()
+    return "".join(_PETA_MIRIP.get(huruf, huruf) for huruf in teks)
+
+
+def _varian_token(token):
+    """Semua sisa token setelah afiks/angka awal-akhir dibuang bertahap."""
+    terlihat = {token}
+    antre = [token]
+    while antre:
+        kini = antre.pop()
+        calon = []
+        tanpa_angka = kini.strip("0123456789")
+        if tanpa_angka and tanpa_angka != kini:
+            calon.append(tanpa_angka)
+        for afiks in _AFIKS_MEREK:
+            if kini.startswith(afiks) and len(kini) > len(afiks):
+                calon.append(kini[len(afiks):])
+            if kini.endswith(afiks) and len(kini) > len(afiks):
+                calon.append(kini[:-len(afiks)])
+        for sisa in calon:
+            if sisa not in terlihat:
+                terlihat.add(sisa)
+                antre.append(sisa)
+    return terlihat
 
 
 def _token_mengaku_merek(token, merek):
-    """True bila token persis merek, boleh ditempel afiks umum."""
-    if token == merek:
-        return True
-    sisa = [token]
-    for afiks in _AFIKS_MEREK:
-        if token.startswith(afiks) and len(token) > len(afiks):
-            sisa.append(token[len(afiks):])
-        if token.endswith(afiks) and len(token) > len(afiks):
-            sisa.append(token[:-len(afiks)])
-    for calon in sisa:
-        if calon == merek:
-            return True
-        for afiks in _AFIKS_MEREK:
-            if calon.startswith(afiks) and calon[len(afiks):] == merek:
-                return True
-            if calon.endswith(afiks) and calon[:-len(afiks)] == merek:
-                return True
-    return False
+    """True bila token persis merek, boleh ditempel afiks/angka.
+
+    "BCA123" dan "BRI2026" mengaku merek; "Brian2026" tidak (sisanya
+    "brian", bukan "bri").
+    """
+    return merek in _varian_token(token)
 
 
 def _mengaku_merek(nama, merek):
     """Nama tampilan mengaku merek, termasuk yang ditempel/dipisah-pisah.
 
-    Token diperiksa satu-satu ("CS BCA Resmi") dan gabungannya juga
-    ("B.C.A" -> "bca", "Bank BCA" -> "bankbca").
+    Nama dinormalkan dulu (NFKC, zero-width, homoglyph Kiril/Yunani),
+    lalu token diperiksa satu-satu ("CS BCA Resmi") dan gabungannya
+    juga ("B.C.A" -> "bca", "Bank BCA" -> "bankbca").
     """
-    token = re.findall(r"[a-z0-9]+", (nama or "").lower())
+    token = re.findall(r"[a-z0-9]+", _normalisasi_nama(nama))
     if any(_token_mengaku_merek(t, merek) for t in token):
         return True
     return bool(token) and _token_mengaku_merek("".join(token), merek)

@@ -82,9 +82,13 @@ def parse_bytes(data):
                     tipe=bagian.get_content_type(),
                     ukuran=len(payload),
                 ))
-            elif bagian.get_content_type() == "text/plain":
-                # Simpan SEMUA bagian: analisis isi/tautan tidak boleh
-                # melewatkan bagian berikutnya yang mungkin dirender.
+            # Bagian teks/HTML SELALU juga disimpan sebagai isi, walau
+            # ber-filename/attachment (mis. info.html berisi tautan
+            # phishing): tetap tercatat sebagai lampiran di atas, tapi
+            # isinya tidak boleh lolos dari analisis isi/tautan.
+            # Simpan SEMUA bagian: analisis tidak boleh melewatkan
+            # bagian berikutnya yang mungkin dirender klien.
+            if bagian.get_content_type() == "text/plain":
                 surel.isi_teks_semua.append(_teks_bagian(bagian))
             elif bagian.get_content_type() == "text/html":
                 surel.isi_html_semua.append(_teks_bagian(bagian))

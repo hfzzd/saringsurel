@@ -136,3 +136,31 @@ class TestSemuaBagianIsi(unittest.TestCase):
         surel = parse_bytes(eml)
         self.assertEqual([a.alamat for a in surel.balas_ke_semua],
                          ["halo@bca.co.id", "penipu@evil.example"])
+
+
+class TestBagianLampiranIkutDipindai(unittest.TestCase):
+    """Audit pagi 18 Des: text/html ber-attachment tetap masuk isi."""
+
+    def test_html_dan_teks_lampiran_masuk_isi_semua(self):
+        eml = (
+            "From: a@example.com\r\nTo: b@example.com\r\nSubject: x\r\n"
+            "MIME-Version: 1.0\r\n"
+            'Content-Type: multipart/mixed; boundary="B"\r\n\r\n'
+            "--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+            "isi utama\r\n"
+            '--B\r\nContent-Type: text/html; name="info.html"\r\n'
+            'Content-Disposition: attachment; filename="info.html"\r\n\r\n'
+            '<a href="https://evil.example/klik">klik</a>\r\n'
+            '--B\r\nContent-Type: text/plain; name="catatan.txt"\r\n'
+            'Content-Disposition: attachment; filename="catatan.txt"\r\n\r\n'
+            "teks lampiran https://evil.example/teks\r\n"
+            "--B--\r\n").encode("utf-8")
+        surel = parse_bytes(eml)
+        # Tetap tercatat sebagai lampiran...
+        self.assertEqual([l.nama for l in surel.lampiran],
+                         ["info.html", "catatan.txt"])
+        # ...tapi isinya juga masuk daftar isi untuk dianalisis.
+        self.assertEqual(len(surel.isi_html_semua), 1)
+        self.assertIn("evil.example/klik", surel.isi_html_semua[0])
+        self.assertEqual(len(surel.isi_teks_semua), 2)
+        self.assertIn("evil.example/teks", surel.isi_teks_semua[1])

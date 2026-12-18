@@ -220,3 +220,37 @@ class TestRegresiAudit17Des(unittest.TestCase):
         for mekanisme in ("spf", "dkim", "dmarc"):
             kode = "auth-%s-tanpa-domain" % mekanisme
             self.assertEqual(temuan[kode].tingkat, "rendah", kode)
+
+
+class TestRegresiAuditPagi18Des(unittest.TestCase):
+    """Celah audit pagi 18 Des 2026: merek Unicode/angka/afiks baru."""
+
+    AUTH_GMAIL = TestRegresiAudit17Des.AUTH_GMAIL
+
+    def test_merek_unicode_angka_dan_afiks_baru(self):
+        for nama in ("B\u0421A Official", "BCA123", "BRI2026", "haloBCA",
+                     "OVOIndonesia", "DANAku", "GoPayIndonesia",
+                     "B\u200bCA", "\uff22\uff23\uff21"):
+            surel = buat_surel(pengirim="%s <penipu@gmail.com>" % nama,
+                               auth=self.AUTH_GMAIL,
+                               message_id="<abc@gmail.com>")
+            temuan = kode_temuan(surel)
+            self.assertIn("nama-merek-domain-asing", temuan, nama)
+            self.assertEqual(temuan["nama-merek-domain-asing"].tingkat,
+                             "tinggi", nama)
+
+    def test_afiks_saja_dan_nama_mirip_tetap_bersih(self):
+        for nama in ("Brian", "Halo", "Indonesia", "Halo Indonesia",
+                     "Brian2026"):
+            surel = buat_surel(pengirim="%s <seseorang@gmail.com>" % nama,
+                               auth=self.AUTH_GMAIL,
+                               message_id="<abc@gmail.com>")
+            self.assertEqual(
+                analisis_header(surel, sekarang=SEKARANG), [], nama)
+        surel = buat_surel(
+            pengirim="Danamon <halo@danamon.co.id>",
+            auth=("mx.example.com; spf=pass smtp.mailfrom=danamon.co.id; "
+                  "dkim=pass header.d=danamon.co.id; "
+                  "dmarc=pass header.from=danamon.co.id"),
+            message_id="<abc@danamon.co.id>")
+        self.assertEqual(analisis_header(surel, sekarang=SEKARANG), [])
