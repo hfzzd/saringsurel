@@ -1,8 +1,9 @@
 """Parser berkas .eml menjadi model Surel (stdlib email saja).
 
 Tidak ada jaringan dan tidak ada eksekusi apa pun: berkas hanya dibaca.
-Isi lampiran tidak disimpan pada Day-1, hanya metadata-nya; analisis
-lampiran yang lebih dalam menyusul Day-3.
+Isi lampiran disimpan di memori dengan batas ukuran untuk analisis
+Day-3 (magic bytes, hash SHA-256, makro Office); tidak pernah
+dieksekusi atau diekstrak ke disk.
 """
 
 import re
@@ -11,6 +12,17 @@ from email.parser import BytesParser
 from email.utils import getaddresses
 
 from .model import Alamat, Lampiran, Surel
+
+# Batas isi lampiran yang disimpan di memori (10 MiB). Lampiran lebih
+# besar tetap dicatat ukuran aslinya dan ditandai terpotong.
+BATAS_DATA_LAMPIRAN = 10 * 1024 * 1024
+
+# Tipe/ekstensi teks yang bisa membawa tautan atau skrip walau bukan
+# text/plain / text/html: SVG bisa berisi <script> dan tautan, .ics
+# dan vCard bisa berisi URL.
+_TIPE_TEKS_LAIN = {"image/svg+xml", "text/calendar",
+                   "text/x-vcard", "text/vcard"}
+_EKST_TEKS_LAIN = (".svg", ".ics", ".vcf")
 
 
 def _alamat_dari(nilai):
@@ -71,26 +83,59 @@ def parse_bytes(data):
 
     if pesan.is_multipart():
         for bagian in pesan.walk():
+            tipe = bagian.get_content_type()
+            if tipe == "message/rfc822":
+                # Email terlampir: catat sebagai lampiran dan simpan
+                # pengirim/subjek dalamnya. Isi dalamnya tetap
+                # dijelajahi walk() di bawah seperti biasa.
+                muatan = bagian.get_payload()
+                dalam = muatan[0] if isinstance(muatan, list) and muatan \
+                    else None
+                try:
+                    ukuran = len(bagian.as_bytes())
+                except Exception:
+                    ukuran = 0
+                surel.lampiran.append(Lampiran(
+                    nama=bagian.get_filename() or "(email terlampir)",
+                    tipe=tipe, ukuran=ukuran))
+                if dalam is not None:
+                    surel.surel_dalam.append({
+                        "pengirim": _alamat_dari(dalam.get("From")),
+                        "subjek": str(dalam.get("Subject", "") or "").strip(),
+                    })
+                continue
             if bagian.is_multipart():
                 continue
             nama = bagian.get_filename()
             disposisi = str(bagian.get("Content-Disposition", "") or "")
-            if nama or "attachment" in disposisi.lower():
+            disposisi = disposisi.lower()
+            inline = ("attachment" not in disposisi and (
+                "inline" in disposisi
+                or bagian.get("Content-ID") is not None))
+            if nama or "attachment" in disposisi:
                 payload = bagian.get_payload(decode=True) or b""
                 surel.lampiran.append(Lampiran(
                     nama=nama or "(tanpa nama)",
-                    tipe=bagian.get_content_type(),
+                    tipe=tipe,
                     ukuran=len(payload),
+                    data=payload[:BATAS_DATA_LAMPIRAN],
+                    inline=inline,
+                    terpotong=len(payload) > BATAS_DATA_LAMPIRAN,
                 ))
+                if tipe in _TIPE_TEKS_LAIN or (nama or "").lower() \
+                        .rstrip(". ").endswith(_EKST_TEKS_LAIN):
+                    surel.isi_lain_semua.append(
+                        payload[:BATAS_DATA_LAMPIRAN]
+                        .decode("utf-8", "replace"))
             # Bagian teks/HTML SELALU juga disimpan sebagai isi, walau
             # ber-filename/attachment (mis. info.html berisi tautan
             # phishing): tetap tercatat sebagai lampiran di atas, tapi
             # isinya tidak boleh lolos dari analisis isi/tautan.
             # Simpan SEMUA bagian: analisis tidak boleh melewatkan
             # bagian berikutnya yang mungkin dirender klien.
-            if bagian.get_content_type() == "text/plain":
+            if tipe == "text/plain":
                 surel.isi_teks_semua.append(_teks_bagian(bagian))
-            elif bagian.get_content_type() == "text/html":
+            elif tipe == "text/html":
                 surel.isi_html_semua.append(_teks_bagian(bagian))
     else:
         if pesan.get_content_type() == "text/html":

@@ -30,14 +30,32 @@ class Alamat:
 
 @dataclass
 class Lampiran:
-    """Metadata satu lampiran (isi tidak disimpan di model Day-1)."""
+    """Satu lampiran beserta isinya (dibatasi parser, lihat parser.py).
+
+    data hanya untuk analisis offline (magic bytes, hash, makro);
+    tidak pernah dieksekusi atau diekstrak ke disk.
+    inline=True untuk bagian sebaris (mis. logo cid:) agar tidak
+    disamakan dengan lampiran sungguhan.
+    """
 
     nama: str = ""
     tipe: str = ""
     ukuran: int = 0
+    data: bytes = b""
+    inline: bool = False
+    terpotong: bool = False  # data dipotong batas ukuran parser
+
+    @property
+    def sha256(self):
+        if not self.data or self.terpotong:
+            return ""
+        import hashlib
+        return hashlib.sha256(self.data).hexdigest()
 
     def ke_dict(self):
-        return {"nama": self.nama, "tipe": self.tipe, "ukuran": self.ukuran}
+        return {"nama": self.nama, "tipe": self.tipe,
+                "ukuran": self.ukuran, "inline": self.inline,
+                "sha256": self.sha256}
 
 
 @dataclass
@@ -59,6 +77,11 @@ class Surel:
     isi_html: str = ""   # bagian text/html pertama (kompatibilitas)
     isi_teks_semua: list = field(default_factory=list)  # semua text/plain
     isi_html_semua: list = field(default_factory=list)  # semua text/html
+    # Teks lampiran yang bisa membawa tautan/skrip: SVG, .ics, vCard.
+    isi_lain_semua: list = field(default_factory=list)
+    # Email di dalam email (message/rfc822): [{"pengirim": Alamat,
+    # "subjek": str}] agar pengirim dalamnya ikut diperiksa.
+    surel_dalam: list = field(default_factory=list)
     lampiran: list = field(default_factory=list)       # list[Lampiran]
     header: list = field(default_factory=list)         # list[(nama, nilai)]
 
