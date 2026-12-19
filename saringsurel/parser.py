@@ -19,10 +19,16 @@ BATAS_DATA_LAMPIRAN = 10 * 1024 * 1024
 
 # Tipe/ekstensi teks yang bisa membawa tautan atau skrip walau bukan
 # text/plain / text/html: SVG bisa berisi <script> dan tautan, .ics
-# dan vCard bisa berisi URL.
+# dan vCard bisa berisi URL, berkas pintasan .url/.webloc isinya URL
+# tujuan klik.
 _TIPE_TEKS_LAIN = {"image/svg+xml", "text/calendar",
-                   "text/x-vcard", "text/vcard"}
-_EKST_TEKS_LAIN = (".svg", ".ics", ".vcf")
+                   "text/x-vcard", "text/vcard",
+                   "application/x-mswinurl", "text/x-url",
+                   "application/x-webloc"}
+_EKST_TEKS_LAIN = (".svg", ".ics", ".vcf", ".url", ".webloc")
+# Lampiran HTML yang tipenya disamarkan (mis. octet-stream) tetap
+# halaman HTML: isinya masuk analisis tautan berdasarkan ekstensi.
+_EKST_HTML = (".html", ".htm", ".shtml", ".xhtml")
 
 
 def _alamat_dari(nilai):
@@ -125,6 +131,11 @@ def parse_bytes(data):
                 if tipe in _TIPE_TEKS_LAIN or (nama or "").lower() \
                         .rstrip(". ").endswith(_EKST_TEKS_LAIN):
                     surel.isi_lain_semua.append(
+                        payload[:BATAS_DATA_LAMPIRAN]
+                        .decode("utf-8", "replace"))
+                if tipe != "text/html" and (nama or "").lower() \
+                        .rstrip(". ").endswith(_EKST_HTML):
+                    surel.isi_html_semua.append(
                         payload[:BATAS_DATA_LAMPIRAN]
                         .decode("utf-8", "replace"))
             # Bagian teks/HTML SELALU juga disimpan sebagai isi, walau

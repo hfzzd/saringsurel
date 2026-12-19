@@ -6,11 +6,13 @@ isinya (tanpa dekompresi) agar aman dari zip bomb.
 """
 
 import io
+import ipaddress
 import re
 import zipfile
 
 from .header import MEREK, _mengaku_merek
 from .model import Temuan
+from .tautan import SHORTENER, _cek_lookalike, _domain_dari_url, domain_inti
 
 # Ekstensi yang bisa menjalankan kode / memasang program.
 EKST_BERBAHAYA = {
@@ -23,6 +25,13 @@ EKST_BERBAHAYA = {
 EKST_MAKRO = {"docm", "xlsm", "pptm", "xltm", "potm", "ppam",
               "xlam", "sldm", "dotm"}
 EKST_ARSIP = {"zip", "rar", "7z", "tar", "gz", "bz2", "xz"}
+# Halaman HTML terlampir: halaman login palsu yang bekerja offline.
+EKST_HTML = {"html", "htm", "shtml", "xhtml"}
+TIPE_HTML = {"text/html", "application/xhtml+xml"}
+# Berkas pintasan: sekali klik langsung membuka URL di dalamnya.
+EKST_PINTASAN = {"url", "webloc"}
+TIPE_PINTASAN = {"application/x-mswinurl", "text/x-url",
+                 "application/x-webloc"}
 # Ekstensi "jinak" yang sering dipakai menyamar di ekstensi ganda.
 _EKST_SAMARAN = {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
                  "jpg", "jpeg", "png", "gif", "txt", "rtf", "csv"}
@@ -79,6 +88,49 @@ def _nama_isi_zip(data):
             return [i.filename for i in arsip.infolist()[:1000]]
     except Exception:
         return []
+
+
+# Token PDF yang menjalankan kode / membuka berkas lain. Token hanya
+# terlihat bila tidak di dalam stream terkompresi, jadi ketiadaannya
+# bukan jaminan bersih — tapi keberadaannya tanda bahaya nyata.
+_TOKEN_PDF = [
+    (rb"/JavaScript", "tinggi", "JavaScript tertanam"),
+    (rb"/JS(?=[\s/<>\[\](){}%])", "tinggi", "JavaScript tertanam"),
+    (rb"/Launch(?=[\s/<>\[\](){}%])", "tinggi",
+     "menjalankan program lain (/Launch)"),
+    (rb"/OpenAction(?=[\s/<>\[\](){}%])", "sedang",
+     "aksi otomatis saat dibuka (/OpenAction)"),
+    (rb"/AA(?=[\s/<>\[\](){}%])", "sedang",
+     "aksi otomatis tambahan (/AA)"),
+    (rb"/EmbeddedFiles?(?=[\s/<>\[\](){}%])", "sedang",
+     "berkas tertanam (/EmbeddedFile)"),
+]
+# Penanda makro di dokumen Office lama (OLE): nama stream VBA.
+_PENANDA_MAKRO_OLE = (b"_VBA_PROJECT", b"Macros/VBA")
+_REGEX_URL_PINTASAN = re.compile(
+    r"(?:https?|file|javascript|data):[^\s<>\"']+", re.IGNORECASE)
+
+
+def _url_mencurigakan(url):
+    """URL pintasan mencurigakan: lookalike merek, shortener, IP, dll."""
+    skema = url.split(":", 1)[0].lower()
+    if skema not in ("http", "https"):
+        return True
+    domain = _domain_dari_url(url)
+    if not domain:
+        return True
+    if domain_inti(domain) in SHORTENER:
+        return True
+    if any(label.startswith("xn--") for label in domain.split(".")):
+        return True
+    try:
+        ipaddress.ip_address(domain)
+        return True
+    except ValueError:
+        pass
+    tertangkap = []
+    _cek_lookalike(domain, lambda *args: tertangkap.append(args))
+    return bool(tertangkap)
 
 
 def analisis_lampiran(surel):
@@ -141,6 +193,106 @@ def analisis_lampiran(surel):
                        "Berkas gambar %r berisi <script>/penangan "
                        "kejadian; SVG seperti ini bisa menjalankan "
                        "kode saat dibuka di browser." % nama, nama)
+        data = lamp.data or b""
+        # Halaman HTML terlampir dinilai dari ekstensi/isi, BUKAN
+        # tipe MIME yang diklaim: login-bca.html bertipe
+        # application/octet-stream tetap halaman login palsu.
+        if ekst in EKST_HTML or lamp.tipe in TIPE_HTML:
+            teks = data.decode("utf-8", "replace").lower()
+            pemicu = []
+            if re.search(r"type\s*=\s*[\"']?password", teks):
+                pemicu.append("kolom password")
+            if "<form" in teks:
+                pemicu.append("formulir")
+            if "<script" in teks:
+                pemicu.append("skrip")
+            if re.search(r"http-equiv\s*=\s*[\"']?refresh", teks):
+                pemicu.append("pengalihan otomatis (meta refresh)")
+            if pemicu:
+                tambah("lampiran-html-berbahaya", "tinggi",
+                       "Lampiran HTML berisi %s" % ", ".join(pemicu),
+                       "Berkas %r adalah halaman HTML terlampir yang "
+                       "berisi %s. Pola khas halaman login palsu yang "
+                       "bekerja offline: dibuka dari email, lalu "
+                       "meminta kredensialmu." % (nama, ", ".join(pemicu)),
+                       nama)
+            else:
+                tambah("lampiran-html", "sedang",
+                       "Lampiran berupa halaman HTML",
+                       "Berkas %r adalah halaman HTML terlampir. "
+                       "Halaman seperti ini bisa meniru tampilan "
+                       "resmi dan meminta data saat dibuka; email "
+                       "resmi jarang melampirkan halaman HTML." % nama,
+                       nama)
+        # Berkas pintasan (.url/.webloc): sekali klik membuka URL di
+        # dalamnya, jadi URL-nya dinilai di sini dan ikut dipindai
+        # analisis tautan lewat isi teks lampiran (parser).
+        if ekst in EKST_PINTASAN or lamp.tipe in TIPE_PINTASAN:
+            teks = data.decode("utf-8", "replace")
+            url_dalam = _REGEX_URL_PINTASAN.findall(teks)
+            if not url_dalam:
+                tambah("lampiran-pintasan", "rendah",
+                       "Lampiran berkas pintasan (.%s)" % (ekst or "?"),
+                       "Berkas %r adalah pintasan, tapi URL tujuannya "
+                       "tidak terbaca. Jangan klik pintasan dari "
+                       "email yang tidak kamu harapkan." % nama, nama)
+            else:
+                url = url_dalam[0].rstrip(".,;:!?")
+                curiga = _url_mencurigakan(url)
+                tambah("lampiran-pintasan",
+                       "tinggi" if curiga else "sedang",
+                       "Lampiran pintasan menuju %s"
+                       % (_domain_dari_url(url) or url[:60]),
+                       "Berkas %r adalah pintasan yang sekali klik "
+                       "membuka %s%s. Email resmi menulis tautannya "
+                       "di isi email, bukan menyembunyikannya di "
+                       "berkas pintasan."
+                       % (nama, url[:120],
+                          " — alamat itu mencurigakan/menyerupai merek "
+                          "resmi" if curiga else ""),
+                       url[:120])
+        # PDF berisi token aktif: JavaScript, aksi otomatis, /Launch.
+        if ekst == "pdf" or lamp.tipe == "application/pdf" \
+                or keluarga == "PDF":
+            ditemukan = []
+            tingkat_pdf = "sedang"
+            for pola, tingkat, label in _TOKEN_PDF:
+                if re.search(pola, data) and label not in ditemukan:
+                    ditemukan.append(label)
+                    if tingkat == "tinggi":
+                        tingkat_pdf = "tinggi"
+            if ditemukan:
+                tambah("lampiran-pdf-aktif", tingkat_pdf,
+                       "PDF berisi %s" % ", ".join(ditemukan),
+                       "Berkas %r bukan PDF pasif: di dalamnya ada %s. "
+                       "PDF tagihan/dokumen resmi tidak perlu "
+                       "menjalankan kode atau membuka berkas lain "
+                       "saat dibuka." % (nama, ", ".join(ditemukan)),
+                       nama)
+        # Makro tersembunyi di Office lama (OLE): .doc/.xls/.ppt
+        # berformat OLE yang membawa stream VBA.
+        if keluarga == "dokumen Office lama (OLE)" or \
+                ekst in ("doc", "xls", "ppt"):
+            if any(penanda in data for penanda in _PENANDA_MAKRO_OLE):
+                tambah("lampiran-makro-ole", "tinggi",
+                       "Dokumen Office lama berisi makro tersembunyi",
+                       "Berkas %r berformat Office lama (OLE) dan di "
+                       "dalamnya ada penanda makro VBA. Makro bisa "
+                       "menjalankan kode saat dokumen dibuka; minta "
+                       "pengirim mengirim versi .docx/.pdf tanpa "
+                       "makro." % nama, nama)
+        # RTF dengan objek OLE tertanam: vektor exploit klasik.
+        if ekst == "rtf" or data.lstrip().startswith(b"{\\rtf"):
+            if b"\\objdata" in data or b"\\objemb" in data:
+                tingkat_rtf = "tinggi" if b"\\objdata" in data \
+                    else "sedang"
+                tambah("lampiran-rtf-objek", tingkat_rtf,
+                       "RTF berisi objek tertanam",
+                       "Berkas %r berisi objek OLE tertanam "
+                       "(\\objdata/\\objemb). Dokumen RTF biasa tidak "
+                       "membutuhkannya; objek seperti ini dipakai "
+                       "untuk menyusupkan exploit/program." % nama,
+                       nama)
         # Isi sebenarnya vs ekstensi yang diklaim.
         if keluarga and ekst in _KELUARGA_WAJAR and \
                 keluarga not in _KELUARGA_WAJAR[ekst]:
@@ -172,14 +324,19 @@ def analisis_lampiran(surel):
                        "tapi di dalamnya ada vbaProject.bin, yaitu "
                        "makro Office yang bisa menjalankan kode."
                        % (nama, ekst or "?"), nama)
+            # Isi arsip berbahaya bukan cuma program: halaman HTML
+            # dan berkas pintasan di dalam zip sama-sama jebakan
+            # sekali klik setelah diekstrak.
             berbahaya = [i for i in isi_zip
                          if _ekstensi(i.strip().rstrip(". "))
-                         in EKST_BERBAHAYA]
+                         in EKST_BERBAHAYA | EKST_HTML | EKST_PINTASAN
+                         | EKST_MAKRO]
             if berbahaya and ekst in EKST_ARSIP:
                 tambah("lampiran-arsip-berisi-program", "tinggi",
-                       "Arsip berisi program",
-                       "Arsip %r berisi berkas program: %s. Jangan "
-                       "ekstrak dan jalankan isinya."
+                       "Arsip berisi berkas berbahaya",
+                       "Arsip %r berisi berkas program/halaman "
+                       "berbahaya: %s. Jangan ekstrak lalu buka "
+                       "isinya."
                        % (nama, ", ".join(berbahaya[:5])),
                        ", ".join(berbahaya[:5]))
         if lamp.terpotong:
