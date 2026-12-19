@@ -20,16 +20,26 @@ EKST_BERBAHAYA = {
     "js", "jse", "vbs", "vbe", "ps1", "sh", "hta", "cpl", "reg",
     "lnk", "iso", "img", "dmg", "apk", "deb", "rpm", "run", "ws",
     "wsh", "msc", "gadget", "application", "xbap", "scf", "inf",
+    # Add-in/modul/query yang menjalankan kode di aplikasi lain,
+    # catatan OneNote yang bisa membawa berkas tertanam, bantuan
+    # HTML terkompilasi, citra disk virtual, pustaka pencarian
+    # Windows, dan paket aplikasi Windows.
+    "xll", "one", "chm", "iqy", "slk", "vhd", "vhdx",
+    "library-ms", "search-ms", "msix", "appx", "appxbundle",
+    "psm1", "psd1",
 }
-# Format Office yang memang membawa makro.
+# Format Office yang memang membawa makro (.xlsb biner Excel juga
+# bisa membawa makro walau namanya tidak berakhiran m).
 EKST_MAKRO = {"docm", "xlsm", "pptm", "xltm", "potm", "ppam",
-              "xlam", "sldm", "dotm"}
+              "xlam", "sldm", "dotm", "xlsb"}
 EKST_ARSIP = {"zip", "rar", "7z", "tar", "gz", "bz2", "xz"}
 # Halaman HTML terlampir: halaman login palsu yang bekerja offline.
-EKST_HTML = {"html", "htm", "shtml", "xhtml"}
-TIPE_HTML = {"text/html", "application/xhtml+xml"}
+# .mhtml/.mht adalah halaman arsip, diperlakukan sama.
+EKST_HTML = {"html", "htm", "shtml", "xhtml", "mhtml", "mht"}
+TIPE_HTML = {"text/html", "application/xhtml+xml",
+             "multipart/related"}
 # Berkas pintasan: sekali klik langsung membuka URL di dalamnya.
-EKST_PINTASAN = {"url", "webloc"}
+EKST_PINTASAN = {"url", "webloc", "website"}
 TIPE_PINTASAN = {"application/x-mswinurl", "text/x-url",
                  "application/x-webloc"}
 # Ekstensi "jinak" yang sering dipakai menyamar di ekstensi ganda.
@@ -109,6 +119,26 @@ _TOKEN_PDF = [
 _PENANDA_MAKRO_OLE = (b"_VBA_PROJECT", b"Macros/VBA")
 _REGEX_URL_PINTASAN = re.compile(
     r"(?:https?|file|javascript|data):[^\s<>\"']+", re.IGNORECASE)
+
+
+def _pemicu_html(data):
+    """Sinyal halaman HTML aktif di isi berkas, apa pun ekstensinya.
+
+    Mengembalikan daftar label pemicu (kolom password, formulir,
+    skrip, meta refresh). Di .mhtml tanda "=" bisa terkode
+    quoted-printable (=3D), jadi pola menerima bentuk itu juga.
+    """
+    teks = (data or b"").decode("utf-8", "replace").lower()
+    pemicu = []
+    if re.search(r"type\s*=(?:3d)?\s*[\"']?password", teks):
+        pemicu.append("kolom password")
+    if "<form" in teks:
+        pemicu.append("formulir")
+    if "<script" in teks:
+        pemicu.append("skrip")
+    if re.search(r"http-equiv\s*=(?:3d)?\s*[\"']?refresh", teks):
+        pemicu.append("pengalihan otomatis (meta refresh)")
+    return pemicu
 
 
 def _url_mencurigakan(url):
@@ -197,24 +227,33 @@ def analisis_lampiran(surel):
         # Halaman HTML terlampir dinilai dari ekstensi/isi, BUKAN
         # tipe MIME yang diklaim: login-bca.html bertipe
         # application/octet-stream tetap halaman login palsu.
-        if ekst in EKST_HTML or lamp.tipe in TIPE_HTML:
-            teks = data.decode("utf-8", "replace").lower()
-            pemicu = []
-            if re.search(r"type\s*=\s*[\"']?password", teks):
-                pemicu.append("kolom password")
-            if "<form" in teks:
-                pemicu.append("formulir")
-            if "<script" in teks:
-                pemicu.append("skrip")
-            if re.search(r"http-equiv\s*=\s*[\"']?refresh", teks):
-                pemicu.append("pengalihan otomatis (meta refresh)")
+        # Isi HTML aktif juga tertangkap walau ekstensinya jinak
+        # (mis. gambar.png berisi form password); SVG dikecualikan
+        # karena sudah dinilai aturan SVG tersendiri di atas.
+        mengaku_html = ekst in EKST_HTML or lamp.tipe in TIPE_HTML
+        pemicu = _pemicu_html(data)
+        # Di ekstensi jinak hanya sinyal kuat yang dihitung, agar
+        # berkas teks berisi contoh kode HTML tidak salah tuduh.
+        pemicu_kuat = ("kolom password" in pemicu
+                       or "pengalihan otomatis (meta refresh)" in pemicu
+                       or ("formulir" in pemicu and "skrip" in pemicu)
+                       or ("skrip" in pemicu and ekst not in
+                           ("txt", "md", "csv", "json", "xml")))
+        menyamar_html = (not mengaku_html and pemicu_kuat
+                         and ekst != "svg"
+                         and lamp.tipe != "image/svg+xml")
+        if mengaku_html or menyamar_html:
             if pemicu:
                 tambah("lampiran-html-berbahaya", "tinggi",
                        "Lampiran HTML berisi %s" % ", ".join(pemicu),
-                       "Berkas %r adalah halaman HTML terlampir yang "
-                       "berisi %s. Pola khas halaman login palsu yang "
-                       "bekerja offline: dibuka dari email, lalu "
-                       "meminta kredensialmu." % (nama, ", ".join(pemicu)),
+                       "Berkas %r %sberisi %s. Pola khas halaman "
+                       "login palsu yang bekerja offline: dibuka "
+                       "dari email, lalu meminta kredensialmu."
+                       % (nama,
+                          "menyamar sebagai berkas biasa, tapi isinya "
+                          "halaman HTML yang " if menyamar_html else
+                          "adalah halaman HTML terlampir yang ",
+                          ", ".join(pemicu)),
                        nama)
             else:
                 tambah("lampiran-html", "sedang",
@@ -302,6 +341,19 @@ def analisis_lampiran(surel):
                    "%r mengaku .%s, tapi tanda tangan isinya adalah "
                    "%s. Penyamaran seperti ini dipakai agar berkas "
                    "berbahaya terlihat seperti dokumen/gambar."
+                   % (nama, ekst, keluarga), nama)
+        # Program menyamar di ekstensi jinak apa pun (mis. video.mp4
+        # berisi MZ): bukan hanya ekstensi di _KELUARGA_WAJAR.
+        # Ekstensi berbahaya/makro dan tanpa nama sudah punya
+        # temuan sendiri di atas/bawah, jadi tidak didobel.
+        elif keluarga and "program" in keluarga and ekst \
+                and ekst not in EKST_BERBAHAYA | EKST_MAKRO:
+            tambah("lampiran-isi-program", "tinggi",
+                   "Lampiran berisi program menyamar sebagai .%s" % ekst,
+                   "%r mengaku berkas .%s, tapi tanda tangan isinya "
+                   "adalah %s. Program yang menyamar seperti ini "
+                   "bisa berjalan bila dibuka/diganti namanya; "
+                   "jangan buka lampiran ini."
                    % (nama, ekst, keluarga), nama)
         if nama == "(tanpa nama)" or not ekst:
             if keluarga and "program" in keluarga or \

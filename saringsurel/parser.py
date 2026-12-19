@@ -25,10 +25,14 @@ _TIPE_TEKS_LAIN = {"image/svg+xml", "text/calendar",
                    "text/x-vcard", "text/vcard",
                    "application/x-mswinurl", "text/x-url",
                    "application/x-webloc"}
-_EKST_TEKS_LAIN = (".svg", ".ics", ".vcf", ".url", ".webloc")
+_EKST_TEKS_LAIN = (".svg", ".ics", ".vcf", ".url", ".webloc",
+                   ".website")
 # Lampiran HTML yang tipenya disamarkan (mis. octet-stream) tetap
 # halaman HTML: isinya masuk analisis tautan berdasarkan ekstensi.
-_EKST_HTML = (".html", ".htm", ".shtml", ".xhtml")
+_EKST_HTML = (".html", ".htm", ".shtml", ".xhtml", ".mhtml", ".mht")
+# Isi HTML aktif yang menyamar di ekstensi jinak (mis. gambar.png
+# berisi form password) juga harus masuk analisis tautan.
+_PENANDA_HTML_ISI = (b"<form", b"<script", b"http-equiv")
 
 
 def _alamat_dari(nilai):
@@ -133,8 +137,13 @@ def parse_bytes(data):
                     surel.isi_lain_semua.append(
                         payload[:BATAS_DATA_LAMPIRAN]
                         .decode("utf-8", "replace"))
-                if tipe != "text/html" and (nama or "").lower() \
-                        .rstrip(". ").endswith(_EKST_HTML):
+                isi_awal = payload[:BATAS_DATA_LAMPIRAN].lower()
+                if tipe != "text/html" and (
+                        (nama or "").lower().rstrip(". ")
+                        .endswith(_EKST_HTML)
+                        or (tipe != "image/svg+xml"
+                            and any(p in isi_awal
+                                    for p in _PENANDA_HTML_ISI))):
                     surel.isi_html_semua.append(
                         payload[:BATAS_DATA_LAMPIRAN]
                         .decode("utf-8", "replace"))
