@@ -1,8 +1,8 @@
 # SaringSurel
 
 Penganalisis email phishing **offline** dari berkas `.eml`, berbahasa
-Indonesia. Versi saat ini: **0.1.0** (Day-2: analisis header,
-autentikasi, isi, dan tautan).
+Indonesia. Versi saat ini: **0.1.0** (Day-3: analisis header,
+autentikasi, isi, tautan, dan lampiran, plus laporan Markdown).
 
 ## Apa itu SaringSurel, dan masalah apa yang diselesaikannya?
 
@@ -16,9 +16,10 @@ SaringSurel membaca berkas `.eml` (pesan asli yang diunduh dari
 kotak suratmu) **sepenuhnya offline**: tidak ada data yang dikirim ke
 mana pun, tidak ada koneksi jaringan sama sekali. Hasilnya skor risiko
 0–100 beserta temuan-temuannya dalam Bahasa Indonesia yang bisa
-dipahami orang awam, lengkap dengan bukti dari header, isi, dan tautannya.
-**Tidak ada URL yang dibuka atau diklik** — tautan hanya dibaca
-sebagai teks dari dalam berkas.
+dipahami orang awam, lengkap dengan bukti dari header, isi, tautan,
+dan lampirannya. **Tidak ada URL yang dibuka atau diklik dan tidak
+ada lampiran yang dieksekusi** — tautan hanya dibaca sebagai teks,
+lampiran hanya dibaca sebagai bytes di memori.
 
 ## Cara mendapatkan berkas .eml
 
@@ -60,8 +61,9 @@ python3 -m saringsurel periksa contoh/phishing-bca.eml
 
 | Perintah / flag | Keterangan |
 | --- | --- |
-| `saringsurel periksa <berkas.eml>` | Periksa satu berkas `.eml` (header + autentikasi + isi + tautan), keluaran teks Bahasa Indonesia. |
-| `saringsurel periksa <berkas.eml> --json` | Keluaran JSON untuk diolah program lain. |
+| `saringsurel periksa <berkas.eml>` | Periksa satu berkas `.eml` (header + autentikasi + isi + tautan + lampiran), keluaran teks Bahasa Indonesia. |
+| `saringsurel periksa <berkas.eml> --json` | Keluaran JSON untuk diolah program lain (termasuk daftar lampiran + SHA-256-nya). |
+| `saringsurel periksa <berkas.eml> --markdown` | Keluaran laporan Markdown yang aman dibagikan: semua teks dari email di-escape, URL ditulis sebagai teks, bukan tautan klik. |
 | `saringsurel --version` | Tampilkan versi (mis. `SaringSurel 0.1.0`). |
 | `saringsurel --help` / `saringsurel periksa --help` | Bantuan penggunaan. |
 
@@ -69,9 +71,9 @@ python3 -m saringsurel periksa contoh/phishing-bca.eml
 
 | Kode | Arti |
 | --- | --- |
-| `0` | Skor risiko < 50 (rendah/sedang) — tidak ada tanda pemalsuan yang kuat pada header, isi, dan tautan. |
+| `0` | Skor risiko < 50 (rendah/sedang) — tidak ada tanda pemalsuan yang kuat pada header, isi, tautan, dan lampiran. |
 | `1` | Skor risiko ≥ 50 (tinggi) — ada tanda kuat email palsu/phishing. |
-| `2` | Berkas tidak ditemukan, atau berkas bukan email `.eml` yang valid. |
+| `2` | Berkas tidak ditemukan, bukan email `.eml` yang valid, atau `--json` dan `--markdown` dipakai sekaligus (pilih salah satu). |
 
 Kode keluar ini memudahkan pemakaian dalam skrip, misalnya memeriksa
 banyak berkas sekaligus.
@@ -92,6 +94,7 @@ Reply-To : balas@bca-aman.example
 Subjek   : Penting: akun BCA Anda akan diblokir hari ini
 Tanggal  : Thu, 17 Dec 2026 07:00:00 +0700
 Autentikasi: SPF=fail, DKIM=none, DMARC=fail
+Lampiran : tidak ada
 Tautan   : 1 ditemukan
   - https://bca-aman.example/verifikasi (bca-aman.example)
 
@@ -139,11 +142,13 @@ Skor risiko: 100/100 (tinggi)
 ```
 
 Kode keluarnya `1` (skor ≥ 50). Perhatikan temuannya kini gabungan
-header, isi, dan tautan: SPF/DMARC gagal, nama mengaku BCA dari
-gmail.com, permintaan data kartu + PIN, 5 frasa urgensi, domain
+header, isi, tautan, dan lampiran: SPF/DMARC gagal, nama mengaku BCA
+dari gmail.com, permintaan data kartu + PIN, 5 frasa urgensi, domain
 lookalike `bca-aman.example`, sampai sapaan generik berancaman.
-Dengan `--json`, keluaran yang sama memuat juga `jumlah_tautan` dan
-daftar `tautan` (URL, domain, dan teks anchor-nya).
+Dengan `--json`, keluaran yang sama memuat juga `jumlah_tautan`,
+daftar `tautan` (URL, domain, dan teks anchor-nya), serta
+`jumlah_lampiran` dan daftar `lampiran` (nama, tipe, ukuran, inline,
+SHA-256).
 
 ### Email resmi dari domain bank
 
@@ -155,17 +160,115 @@ Reply-To : halo@bca.co.id
 Subjek   : Pemberitahuan pemeliharaan layanan terjadwal
 Tanggal  : Thu, 17 Dec 2026 07:00:00 +0700
 Autentikasi: SPF=pass, DKIM=pass, DMARC=pass
+Lampiran : tidak ada
 Tautan   : tidak ada
 
 Skor risiko: 0/100 (rendah)
-Tidak ada temuan pada header, isi, dan tautan. Skor rendah bukan jaminan aman — tetap periksa pengirim dan tujuan tautannya sebelum bertindak. Lampiran belum dianalisis (menyusul Day-3), jadi jangan buka lampiran yang tidak kamu harapkan.
+Tidak ada temuan pada header, isi, tautan, dan lampiran. Skor rendah bukan jaminan aman — tetap periksa pengirim dan tujuan tautannya sebelum bertindak, dan jangan buka lampiran yang tidak kamu harapkan.
 ```
 
 Kode keluarnya `0`. Peringatan "tidak pernah meminta PIN, kata sandi,
 atau kode OTP" di isi email resmi ini **tidak** dihitung sebagai
 permintaan data sensitif — itu peringatan sah, bukan permintaan.
 
-## Apa saja yang diperiksa (Day-2: header, autentikasi, isi, tautan)
+### Laporan Markdown (`--markdown`)
+
+Untuk membagikan hasil periksa (mis. ke grup keluarga atau tim IT),
+pakai `--markdown`. Keluaran aslinya untuk contoh phishing di atas:
+
+```bash
+$ python3 -m saringsurel periksa contoh/phishing-bca.eml --markdown
+# Laporan SaringSurel
+
+- **Pengirim:** BCA \<bca\.resmi@gmail\.com\>
+- **Penerima:** nasabah@example\.com
+- **Reply-To:** balas@bca\-aman\.example
+- **Subjek:** Penting: akun BCA Anda akan diblokir hari ini
+- **Tanggal:** Thu, 17 Dec 2026 07:00:00 \+0700
+- **Autentikasi:** SPF=fail, DKIM=none, DMARC=fail
+- **Skor risiko:** 100/100 (tinggi)
+
+## Lampiran (0)
+
+Tidak ada lampiran.
+
+## Tautan (1)
+
+- https://bca\-aman\.example/verifikasi (bca\-aman\.example)
+
+## Temuan (10)
+
+### [TINGGI] SPF gagal
+
+Pemeriksaan SPF oleh server penerima hasilnya gagal — pengirim tidak terbukti berhak memakai domain ini\. Tanda kuat pemalsuan pengirim \(spoofing\)\.
+
+Bukti: spf=fail
+
+### [TINGGI] DMARC gagal
+
+Pemeriksaan DMARC oleh server penerima hasilnya gagal — pengirim tidak terbukti berhak memakai domain ini\. Tanda kuat pemalsuan pengirim \(spoofing\)\.
+
+Bukti: dmarc=fail
+
+### [TINGGI] Nama pengirim mengaku BCA, domainnya bukan resmi
+
+Nama tampilan bisa ditulis bebas oleh pengirim; yang menentukan asal email adalah domainnya\. Domain gmail\.com bukan domain resmi BCA\.
+
+Bukti: BCA \<bca\.resmi@gmail\.com\>
+
+### [TINGGI] Email meminta data sensitif \(OTP/PIN/password/kartu\)
+
+Bank dan layanan resmi tidak pernah meminta kode OTP, PIN, password, atau nomor kartu lewat email\. Permintaan seperti ini tanda phishing yang sangat kuat — jangan dibalas, jangan diisi di halaman mana pun dari email ini\.
+
+Bukti: buka tautan berikut dan masukkan data kartu serta PIN Anda:
+
+### [TINGGI] Isi email menekan dengan urgensi \(5 frasa\)
+
+Email ini memakai bahasa tekanan agar kamu bertindak tanpa berpikir: "akun anda akan diblokir"; "verifikasi ulang"; "buka tautan berikut"; "dalam 1x24 jam"; "aktivitas mencurigakan"\. Lembaga resmi memberi waktu dan jalur resmi untuk memeriksa, bukan ancaman tenggat\.
+
+Bukti: akun anda akan diblokir; verifikasi ulang; buka tautan berikut; dalam 1x24 jam; aktivitas mencurigakan
+
+### [TINGGI] Domain mirip merek BCA
+
+Domain bca\-aman\.example memakai nama BCA yang ditempel kata lain, tapi bukan domain resmi BCA \(bca\.co\.id, klikbca\.com\)\. Pola khas halaman phishing yang meniru merek\.
+
+Bukti: bca\-aman\.example
+
+### [SEDANG] DKIM tidak meyakinkan \(none\)
+
+Hasil DKIM bukan "pass", jadi domain pengirim belum terbukti asli\. Jangan langsung percaya isi emailnya\.
+
+Bukti: dkim=none
+
+### [SEDANG] Return\-Path berbeda domain dengan From
+
+Balasan gagal\-kirim \(bounce\) diarahkan ke domain lain dari pengirim yang tampil\. Bisa sah untuk layanan kirim massal, tapi juga pola umum email palsu\.
+
+Bukti: From gmail\.com, Return\-Path bca\-aman\.example
+
+### [SEDANG] Reply\-To berbeda domain dengan From
+
+Kalau kamu membalas, balasanmu pergi ke domain lain, bukan ke pengirim yang tampil\. Penipu memakai ini untuk menerima balasan korban tanpa menguasai domain aslinya\.
+
+Bukti: From gmail\.com, Reply\-To bca\-aman\.example
+
+### [SEDANG] Sapaan generik disertai ancaman penutupan akun
+
+Pengirim menyapa secara generik \("Nasabah yang terhormat"\) tanpa menyebut namamu, tapi mengancam akun ditutup/diblokir\. Lembaga resmi yang memegang datamu biasanya menyapa dengan nama\.
+
+Bukti: pada akun BCA Anda\. Akun Anda akan diblokir hari ini juga apabila Anda
+
+---
+Dibuat SaringSurel secara offline dari berkas .eml; tidak ada URL yang dibuka dan tidak ada data yang dikirim ke mana pun.
+```
+
+Perhatikan titik, tanda hubung, dan kurung siku di teks dari email
+ditulis ter-escape (`bca\-aman\.example`): laporan tentang email
+phishing tidak boleh ikut membawa tautan klik aktif, tabel yang bisa
+dirusak nama berkas, atau karakter penyamaran dari emailnya sendiri.
+Kode keluarnya tetap `1` (skor ≥ 50).
+
+## Apa saja yang diperiksa (Day-3: header, autentikasi, isi, tautan, lampiran)
 
 - **Hasil autentikasi SPF/DKIM/DMARC** dari header
   `Authentication-Results`. Penting: header ini adalah catatan server
@@ -273,6 +376,120 @@ Dua putaran audit false-negative diperbaiki dan dikunci unit test:
   berikan kode OTP kepada siapa pun" tidak menjadi temuan permintaan
   data sensitif.
 
+### Lampiran (Day-3)
+
+Setiap lampiran dicatat nama, tipe, ukuran, status inline, dan hash
+**SHA-256**-nya (tampil di keluaran teks, JSON, dan tabel laporan
+Markdown) — hash itu sidik jari berkasnya, berguna untuk mencocokkan
+lampiran yang sama di email lain. Isi lampiran hanya dibaca sebagai
+bytes di memori: **tidak pernah dieksekusi, tidak diekstrak ke disk**,
+dan arsip hanya didaftar nama isinya **tanpa dekompresi** (aman dari
+zip bomb). Yang diperiksa:
+
+- **Ekstensi berbahaya** yang bisa menjalankan kode (`.exe`, `.scr`,
+  `.bat`, `.js`, `.vbs`, `.ps1`, `.hta`, `.lnk`, `.iso`, `.apk`, …)
+  → **tinggi**.
+- **Ekstensi ganda menyamar** (`tagihan.pdf.exe`, termasuk
+  `tagihan.pdf .exe` yang disisipi spasi) → **tinggi**.
+- **Nama berkas menyamarkan ekstensi:** karakter arah-teks/tak
+  terlihat (mis. U+202E yang membalik tampilan nama, sehingga program
+  terlihat seperti dokumen) → **tinggi**; ekstensi berbahaya yang
+  disembunyikan di akhir nama dengan titik/spasi (`tagihan.exe.`)
+  → **tinggi**.
+- **Magic bytes vs ekstensi:** tanda tangan awal isi berkas
+  dibandingkan dengan ekstensinya — berkas mengaku `.pdf` tapi isinya
+  program Windows (MZ/ELF) → **tinggi**, ketidakcocokan lain
+  (mis. `.png` berisi PDF) → **sedang**. Lampiran tanpa nama/ekstensi
+  yang isinya program → **tinggi**.
+- **Makro Office:** format yang memang bermakro (`.docm`, `.xlsm`,
+  `.pptm`, …) → **tinggi**; makro tersembunyi `vbaProject.bin` di
+  dalam dokumen yang seharusnya tanpa makro (mis. `.docx`) →
+  **tinggi**; penanda makro VBA (`_VBA_PROJECT`, `Macros/VBA`) di
+  dokumen Office lama OLE (`.doc`/`.xls`/`.ppt`) → **tinggi**.
+- **Arsip berisi berkas berbahaya:** isi `.zip` (dan arsip sejenis)
+  yang memuat program, halaman HTML, berkas pintasan, atau dokumen
+  bermakro → **tinggi**. Hanya daftar nama isinya yang dibaca, tanpa
+  dekompresi.
+- **SVG berskrip:** gambar `.svg` berisi `<script>`, `javascript:`,
+  atau penangan kejadian (`onload=` dsb.) → **tinggi**.
+- **Lampiran HTML phishing:** halaman `.html`/`.htm` terlampir
+  dinilai dari ekstensi dan isinya, **bukan** tipe MIME yang diklaim
+  (jadi `login-bca.html` bertipe `application/octet-stream` tetap
+  tertangkap). Berisi kolom password/formulir/skrip/meta refresh
+  → **tinggi**; HTML polos tanpa pemicu itu → **sedang**. Tautan di
+  dalamnya ikut dipindai analisis tautan.
+- **Berkas pintasan** `.url`/`.webloc` (sekali klik langsung membuka
+  URL di dalamnya): menuju alamat mencurigakan/menyerupai merek,
+  shortener, host IP, punycode, atau skema bukan http(s) → **tinggi**;
+  menuju alamat biasa → **sedang**; URL-nya tidak terbaca → **rendah**.
+  URL di dalamnya juga ikut dipindai analisis tautan.
+- **PDF aktif:** PDF berisi JavaScript tertanam (`/JavaScript`, `/JS`)
+  atau `/Launch` (menjalankan program lain) → **tinggi**; aksi
+  otomatis saat dibuka (`/OpenAction`, `/AA`) atau berkas tertanam
+  (`/EmbeddedFile`) → **sedang**. Token ini hanya terlihat bila tidak
+  di dalam stream terkompresi, jadi ketiadaannya bukan jaminan PDF
+  bersih — tapi keberadaannya tanda bahaya nyata.
+- **RTF berobjek tertanam:** `.rtf` berisi `\objdata` → **tinggi**,
+  `\objemb` saja → **sedang** (vektor exploit klasik).
+- **Email terlampir** (`message/rfc822`, email di dalam email):
+  dicatat sebagai temuan **rendah** beserta pengirim dan subjek
+  dalamnya; bila pengirim dalamnya mengaku merek dari domain asing
+  → **tinggi**.
+- **Lampiran sangat besar:** isi lampiran disimpan di memori dengan
+  batas 10 MiB; yang lebih besar hanya dianalisis sebagian (bagian
+  awalnya) dan dicatat sebagai temuan **rendah**.
+- **Logo inline tidak salah tuduh:** gambar inline yang wajar
+  (PNG/JPG/GIF/WebP/BMP dengan `Content-Disposition: inline` atau
+  Content-ID, mis. logo di tanda tangan email) dibedakan dari
+  lampiran sungguhan dan tidak menjadi temuan hanya karena inline.
+
+### Laporan Markdown (Day-3)
+
+Flag `--markdown` mengeluarkan laporan Markdown (pengirim, subjek,
+autentikasi, skor, tabel lampiran + SHA-256, daftar tautan, temuan)
+yang aman ditempel ke mana pun:
+
+- **Semua teks dari email di-escape** — subjek, pengirim, nama berkas,
+  teks anchor, URL, dan bukti temuan — termasuk penanda tautan,
+  penekanan, kode, tabel, dan HTML Markdown. Subjek seperti
+  `[klik](https://domain-asing.example)` atau nama berkas
+  `a|b](https://domain-asing.example).pdf` tampil apa adanya sebagai
+  teks, tidak menjadi tautan klik dan tidak merusak tabel.
+- Karakter kontrol, bidi (U+202A–202E, U+2066–2069), dan zero-width
+  dibuang; baris baru/tab menjadi spasi.
+- URL ditulis sebagai teks ter-escape, **bukan** tautan Markdown klik.
+
+### Perbaikan audit yang masuk Day-3
+
+Dua putaran audit false-negative diperbaiki dan dikunci unit test:
+
+- **Audit sore 18 Des 2026:** lampiran teks yang bisa membawa
+  tautan/skrip ikut dipindai (`image/svg+xml`, `text/calendar` `.ics`,
+  `text/x-vcard` — URL-nya diekstrak, SVG berskrip jadi temuan);
+  email terlampir `message/rfc822` kini tercatat dan pengirim
+  dalamnya diperiksa (sebelumnya lolos sama sekali); tautan dari
+  `<meta http-equiv=refresh>`, `<button>`/`<input formaction>`, dan
+  href relatif terhadap `<base href>` kini diekstrak; skema href
+  dinormalkan membuang tab/newline/karakter kontrol sebelum dicek
+  (jadi `java<TAB>script:` tertangkap); parser menyimpan bytes
+  lampiran (batas 10 MiB) untuk magic bytes/hash/makro dan membedakan
+  inline dari lampiran sungguhan; cek ekstensi menormalkan nama dulu
+  (trailing dot/spasi, bidi U+202E, ekstensi ganda); makro
+  `vbaProject.bin` di `.docx` dan program di dalam arsip zip
+  tertangkap tanpa dekompresi; laporan Markdown meng-escape semua
+  teks email. False-positive dijaga: logo inline PNG dan `.ics`
+  undangan resmi ber-URL domain resmi tetap bersih.
+- **Audit pagi 19 Des 2026:** lampiran HTML dinilai dari
+  ekstensi/isi, bukan tipe MIME yang disamarkan (form/password/
+  skrip/meta refresh = tinggi, polos = sedang; HTML lampiran bertipe
+  `application/octet-stream` tetap masuk analisis tautan); berkas
+  pintasan `.url`/`.webloc` diperiksa URL tujuannya; PDF ber-token
+  aktif (`/JavaScript`, `/JS`, `/Launch` tinggi; `/OpenAction`,
+  `/AA`, `/EmbeddedFile` sedang); makro tersembunyi di Office OLE
+  lama; RTF berobjek tertanam; isi arsip berupa HTML/pintasan/makro
+  ikut dianggap berbahaya, bukan cuma program. PDF bersih, `.doc`
+  OLE tanpa makro, dan logo inline PNG tetap bersih.
+
 ### Skor risiko
 
 Tiap temuan punya bobot menurut tingkatnya: **rendah 5, sedang 15,
@@ -282,23 +499,27 @@ risiko tinggi, di bawah 20 = rendah.
 
 ## Batasan (jujur)
 
-- **Lampiran belum dianalisis** (menyusul Day-3): baru metadata-nya
-  (nama, tipe, ukuran) yang dicatat — kecuali bagian lampiran
-  teks/HTML, yang isi dan tautannya sudah ikut dipindai. Lampiran
-  berbahaya (ekstensi ganda, makro, dsb.) belum tertangkap versi ini,
-  jadi jangan buka lampiran yang tidak kamu harapkan.
 - **Skor rendah bukan jaminan aman.** Skor 0 berarti "tidak ada tanda
-  pemalsuan pada header, isi, dan tautan yang diperiksa", bukan
-  "email ini pasti asli". Tetap jangan klik tautan atau unduh
+  pemalsuan pada header, isi, tautan, dan lampiran yang diperiksa",
+  bukan "email ini pasti asli". Tetap jangan klik tautan atau buka
   lampiran dari email yang tidak kamu harapkan, dan hubungi
   bank/e-wallet lewat kanal resmi bila ragu.
-- **Tidak ada URL yang dibuka/diklik.** Analisis tautan murni membaca
-  teks URL-nya; SaringSurel tidak tahu isi halaman tujuannya dan
-  tidak memeriksa reputasi domain ke layanan mana pun.
+- **Lampiran besar dianalisis sebagian.** Isi lampiran disimpan di
+  memori dengan batas 10 MiB; lampiran yang lebih besar hanya
+  diperiksa bagian awalnya (dicatat sebagai temuan rendah), jadi
+  makro/program yang tersembunyi jauh di belakangnya bisa terlewat.
+  Arsip juga hanya didaftar nama isinya tanpa dekompresi, dan token
+  aktif PDF di dalam stream terkompresi tidak terlihat.
+- **Tidak ada URL yang dibuka/diklik dan tidak ada lampiran yang
+  dieksekusi.** Analisis tautan murni membaca teks URL-nya dan
+  analisis lampiran murni membaca bytes-nya; SaringSurel tidak tahu
+  isi halaman tujuan tautan dan tidak memeriksa reputasi domain ke
+  layanan mana pun.
 - Hasil autentikasi ditafsirkan dari catatan server penerima di dalam
   berkas; SaringSurel tidak memverifikasi ulang SPF/DKIM/DMARC ke DNS.
-- Daftar merek dan domain resminya masih sebagian; akan diperluas
-  bersama analisis tautan lookalike di Day-2.
+- Daftar merek dan domain resminya masih sebagian dan bisa
+  diperluas; merek di luar daftar tidak tertangkap pemeriksaan
+  nama pengirim/lookalike.
 
 ## Menjalankan test
 
@@ -306,10 +527,10 @@ risiko tinggi, di bawah 20 = rendah.
 python3 -m unittest discover -s tests -v
 ```
 
-Saat ini ada **66 test** (parser `.eml`, analisis header/autentikasi
-termasuk keselarasan domain, analisis tautan & isi termasuk regresi
-audit 17–18 Des 2026, dan CLI gabungan), semuanya memakai `unittest`
-dari pustaka standar.
+Saat ini ada **96 test** (parser `.eml`, analisis header/autentikasi
+termasuk keselarasan domain, analisis tautan & isi, analisis
+lampiran & laporan Markdown termasuk regresi audit 17–19 Des 2026,
+dan CLI gabungan), semuanya memakai `unittest` dari pustaka standar.
 
 ## Checklist Day-1
 
@@ -344,11 +565,32 @@ dari pustaka standar.
 - [x] Unit test tautan & isi + regresi audit (66 test total)
 - [x] README Day-2 dengan contoh keluaran asli yang dijalankan ulang
 
+## Checklist Day-3
+
+- [x] Perbaikan audit sore 18 Des: lampiran teks SVG/.ics/vCard
+      dipindai; email terlampir `message/rfc822` tercatat + pengirim
+      dalamnya diperiksa; tautan meta refresh/base href/formaction;
+      skema berkarakter kontrol dinormalkan; parser menyimpan bytes
+      lampiran (batas 10 MiB) + bedakan inline; nama lampiran
+      dinormalkan (trailing dot/spasi, bidi, ekstensi ganda); makro
+      `vbaProject.bin` di `.docx` dan isi arsip tanpa dekompresi
+- [x] Perbaikan audit pagi 19 Des: lampiran HTML walau tipe MIME
+      disamarkan; berkas pintasan `.url`/`.webloc`; PDF
+      ber-JavaScript/`/OpenAction`; makro Office OLE lama; RTF
+      berobjek tertanam; isi arsip HTML/pintasan/makro
+- [x] Modul analisis lampiran: ekstensi berbahaya/ganda, magic bytes
+      vs ekstensi, SHA-256, makro Office, arsip berisi
+      program/HTML/pintasan, SVG berskrip, logo inline tidak salah
+      tuduh
+- [x] Laporan Markdown ter-escape + flag `--markdown` (URL bukan
+      tautan klik, `--json` + `--markdown` ditolak)
+- [x] CLI menggabungkan header + isi + tautan + lampiran (teks, JSON,
+      dan Markdown memuat lampiran + SHA-256)
+- [x] Unit test lampiran & laporan + regresi audit (96 test total)
+- [x] README Day-3 dengan contoh keluaran asli yang dijalankan ulang
+
 ## Roadmap
 
-- **Day-3 — lampiran & laporan:** ekstensi berbahaya/ganda, magic
-  bytes yang tidak cocok dengan ekstensi, hash SHA-256 lampiran,
-  deteksi makro Office, dan laporan Markdown.
 - **Day-4 — batch & rilis:** mode batch satu folder, ekspor CSV,
   dokumentasi final, versi 0.2.0.
 
