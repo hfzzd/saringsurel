@@ -1,8 +1,9 @@
 # SaringSurel
 
 Penganalisis email phishing **offline** dari berkas `.eml`, berbahasa
-Indonesia. Versi saat ini: **0.1.0** (Day-3: analisis header,
-autentikasi, isi, tautan, dan lampiran, plus laporan Markdown).
+Indonesia. Versi saat ini: **0.2.0** (Day-4 final: analisis header,
+autentikasi, isi, tautan, dan lampiran, laporan Markdown, mode batch
+satu folder, dan ekspor CSV).
 
 ## Apa itu SaringSurel, dan masalah apa yang diselesaikannya?
 
@@ -64,16 +65,29 @@ python3 -m saringsurel periksa contoh/phishing-bca.eml
 | `saringsurel periksa <berkas.eml>` | Periksa satu berkas `.eml` (header + autentikasi + isi + tautan + lampiran), keluaran teks Bahasa Indonesia. |
 | `saringsurel periksa <berkas.eml> --json` | Keluaran JSON untuk diolah program lain (termasuk daftar lampiran + SHA-256-nya). |
 | `saringsurel periksa <berkas.eml> --markdown` | Keluaran laporan Markdown yang aman dibagikan: semua teks dari email di-escape, URL ditulis sebagai teks, bukan tautan klik. |
-| `saringsurel --version` | Tampilkan versi (mis. `SaringSurel 0.1.0`). |
-| `saringsurel --help` / `saringsurel periksa --help` | Bantuan penggunaan. |
+| `saringsurel batch <folder>` | Periksa semua berkas `.eml` langsung di satu folder (subfolder tidak dijelajahi), ringkasan satu baris per berkas + total. |
+| `saringsurel batch <folder> --csv <berkas.csv>` | Seperti `batch`, plus tulis ringkasannya sebagai CSV (anti formula-injection, lihat di bawah). Keluaran teks ringkasan tetap tampil. |
+| `saringsurel batch <folder> --json` | Ringkasan batch sebagai JSON untuk diolah program lain. Bisa digabung dengan `--csv`. |
+| `saringsurel --version` | Tampilkan versi (mis. `SaringSurel 0.2.0`). |
+| `saringsurel --help` / `saringsurel periksa --help` / `saringsurel batch --help` | Bantuan penggunaan. |
 
 ### Kode keluar (exit code)
+
+Untuk `periksa` (satu berkas):
 
 | Kode | Arti |
 | --- | --- |
 | `0` | Skor risiko < 50 (rendah/sedang) — tidak ada tanda pemalsuan yang kuat pada header, isi, tautan, dan lampiran. |
 | `1` | Skor risiko ≥ 50 (tinggi) — ada tanda kuat email palsu/phishing. |
 | `2` | Berkas tidak ditemukan, bukan email `.eml` yang valid, atau `--json` dan `--markdown` dipakai sekaligus (pilih salah satu). |
+
+Untuk `batch` (satu folder):
+
+| Kode | Arti |
+| --- | --- |
+| `0` | Ada berkas yang berhasil diperiksa dan tidak ada yang risiko tinggi (skor ≥ 50). |
+| `1` | Ada email risiko tinggi (skor ≥ 50) di folder itu. |
+| `2` | Folder tidak ada/bukan folder, tidak ada berkas `.eml` langsung di folder itu, semua berkas galat, atau gagal menulis berkas CSV. |
 
 Kode keluar ini memudahkan pemakaian dalam skrip, misalnya memeriksa
 banyak berkas sekaligus.
@@ -268,7 +282,64 @@ phishing tidak boleh ikut membawa tautan klik aktif, tabel yang bisa
 dirusak nama berkas, atau karakter penyamaran dari emailnya sendiri.
 Kode keluarnya tetap `1` (skor ≥ 50).
 
-## Apa saja yang diperiksa (Day-3: header, autentikasi, isi, tautan, lampiran)
+### Batch satu folder (`batch`, `--csv`, `--json`)
+
+Untuk memeriksa banyak email sekaligus, taruh berkas `.eml`-nya
+langsung di satu folder lalu jalankan `batch`. Keluaran aslinya untuk
+folder `contoh/` (berisi dua contoh di atas):
+
+```bash
+$ python3 -m saringsurel batch contoh/
+phishing-bca.eml: skor 100/100 (tinggi), 10 temuan (6 tinggi, 4 sedang, 0 rendah), 0 lampiran, 1 tautan — Penting: akun BCA Anda akan diblokir hari ini
+resmi-bca.eml: skor 0/100 (rendah), 0 temuan (0 tinggi, 0 sedang, 0 rendah), 0 lampiran, 0 tautan — Pemberitahuan pemeliharaan layanan terjadwal
+
+Total: 2 berkas diperiksa, 1 risiko tinggi, 0 galat.
+```
+
+Kode keluarnya `1` karena ada email risiko tinggi. Dengan
+`--csv hasil.csv`, ringkasan yang sama juga ditulis sebagai CSV
+(keluaran teks di atas tetap tampil, ditambah baris
+`CSV ditulis ke: hasil.csv`); isi `hasil.csv` untuk contoh ini:
+
+```csv
+berkas,pengirim,subjek,tanggal,skor_risiko,tingkat_risiko,jumlah_temuan,temuan_tinggi,temuan_sedang,temuan_rendah,kode_temuan,jumlah_lampiran,jumlah_tautan,status,galat
+phishing-bca.eml,BCA <bca.resmi@gmail.com>,Penting: akun BCA Anda akan diblokir hari ini,"Thu, 17 Dec 2026 07:00:00 +0700",100,tinggi,10,6,4,0,auth-spf-gagal;auth-dmarc-gagal;nama-merek-domain-asing;isi-minta-data-sensitif;isi-urgensi;tautan-domain-lookalike;auth-dkim-lemah;return-path-beda;reply-to-beda;isi-sapaan-generik-ancaman,0,1,ok,
+resmi-bca.eml,BCA <halo@bca.co.id>,Pemberitahuan pemeliharaan layanan terjadwal,"Thu, 17 Dec 2026 07:00:00 +0700",0,rendah,0,0,0,0,,0,0,ok,
+```
+
+Kolom CSV-nya: `berkas`, `pengirim`, `subjek`, `tanggal`,
+`skor_risiko`, `tingkat_risiko`, `jumlah_temuan`, `temuan_tinggi`,
+`temuan_sedang`, `temuan_rendah`, `kode_temuan` (kode temuan
+dipisah `;`), `jumlah_lampiran`, `jumlah_tautan`, `status`
+(`ok`/`galat`), dan `galat`. Dengan `--json`, ringkasan yang sama
+keluar sebagai JSON (`folder`, `total`, `berhasil`, `galat`,
+`dilewati`, `risiko_tinggi`, dan daftar `hasil` per berkas) dan bisa
+digabung dengan `--csv`.
+
+Aturan batch-nya:
+
+- Hanya berkas `.eml` (tidak peka huruf besar/kecil, jadi `.EML`
+  ikut) yang **langsung** di folder itu; subfolder tidak dijelajahi
+  dan berkas non-`.eml` diabaikan. Urutannya deterministik, urut nama.
+- Symlink yang menunjuk keluar folder tidak diikuti (dihitung
+  sebagai dilewati), supaya batch tidak membaca berkas di luar
+  folder yang kamu tunjuk.
+- Berkas rusak/bukan email tidak membuat batch berhenti — ia menjadi
+  baris `GALAT` (di CSV: `status` `galat` + pesan galatnya), berkas
+  lain tetap diperiksa.
+- Batas wajar: maksimum **500 berkas** diperiksa per batch dan
+  maksimum **50 MiB** per berkas `.eml`; kelebihannya dihitung
+  sebagai dilewati (berkas >50 MiB menjadi baris galat), bukan
+  diam-diam hilang.
+- Ekspor CSV **anti formula-injection**: sel teks dari email
+  (pengirim, subjek, nama berkas, pesan galat) yang diawali
+  `=`, `+`, `-`, `@`, `|`, atau `%` setelah whitespace apa pun
+  (termasuk tab dan NBSP) diberi awalan apostrof, sehingga tidak
+  dijalankan sebagai rumus oleh Excel/Google Sheets. Quoting-nya
+  memakai modul `csv` standar dan karakter kontrol/bidi dibuang,
+  sama seperti laporan Markdown.
+
+## Apa saja yang diperiksa (final: header, autentikasi, isi, tautan, lampiran)
 
 - **Hasil autentikasi SPF/DKIM/DMARC** dari header
   `Authentication-Results`. Penting: header ini adalah catatan server
@@ -387,8 +458,10 @@ dan arsip hanya didaftar nama isinya **tanpa dekompresi** (aman dari
 zip bomb). Yang diperiksa:
 
 - **Ekstensi berbahaya** yang bisa menjalankan kode (`.exe`, `.scr`,
-  `.bat`, `.js`, `.vbs`, `.ps1`, `.hta`, `.lnk`, `.iso`, `.apk`, …)
-  → **tinggi**.
+  `.bat`, `.js`, `.vbs`, `.ps1`, `.hta`, `.lnk`, `.iso`, `.apk`, dan
+  sejak audit sore 19 Des juga `.xll`, `.one`, `.chm`, `.iqy`/`.slk`,
+  `.vhd`/`.vhdx`, `.library-ms`/`.search-ms`,
+  `.msix`/`.appx`/`.appxbundle`, `.psm1`/`.psd1`) → **tinggi**.
 - **Ekstensi ganda menyamar** (`tagihan.pdf.exe`, termasuk
   `tagihan.pdf .exe` yang disisipi spasi) → **tinggi**.
 - **Nama berkas menyamarkan ekstensi:** karakter arah-teks/tak
@@ -400,26 +473,40 @@ zip bomb). Yang diperiksa:
   dibandingkan dengan ekstensinya — berkas mengaku `.pdf` tapi isinya
   program Windows (MZ/ELF) → **tinggi**, ketidakcocokan lain
   (mis. `.png` berisi PDF) → **sedang**. Lampiran tanpa nama/ekstensi
-  yang isinya program → **tinggi**.
+  yang isinya program → **tinggi**. Sejak audit sore 19 Des, isi
+  program MZ/ELF di ekstensi jinak **apa pun** (mis. `video.mp4`
+  berisi program) juga temuan **tinggi**, dan halaman HTML aktif
+  (form password/skrip/meta refresh) yang menyamar di ekstensi jinak
+  (mis. `gambar.png`) juga **tinggi** — berkas gambar asli tetap
+  bersih, dan contoh kode di `.txt`/`.md`/`.csv`/`.json`/`.xml`
+  tidak salah tuduh.
 - **Makro Office:** format yang memang bermakro (`.docm`, `.xlsm`,
-  `.pptm`, …) → **tinggi**; makro tersembunyi `vbaProject.bin` di
+  `.pptm`, dan sejak audit malam 19 Des juga `.xlsb` biner Excel)
+  → **tinggi**; makro tersembunyi `vbaProject.bin` di
   dalam dokumen yang seharusnya tanpa makro (mis. `.docx`) →
   **tinggi**; penanda makro VBA (`_VBA_PROJECT`, `Macros/VBA`) di
   dokumen Office lama OLE (`.doc`/`.xls`/`.ppt`) → **tinggi**.
-- **Arsip berisi berkas berbahaya:** isi `.zip` (dan arsip sejenis)
-  yang memuat program, halaman HTML, berkas pintasan, atau dokumen
-  bermakro → **tinggi**. Hanya daftar nama isinya yang dibaca, tanpa
-  dekompresi.
+- **Arsip berisi berkas berbahaya:** isi `.zip` yang memuat program,
+  halaman HTML, berkas pintasan, atau dokumen bermakro → **tinggi**.
+  Sejak audit malam 19 Des, isi `.tar` (termasuk `.tgz`/`.tar.gz`/
+  `.bz2`/`.xz`) juga didaftar namanya dan zip bersarang satu level
+  diperiksa nama isinya. Hanya daftar nama isinya yang dibaca, tanpa
+  mengekstrak ke disk. Arsip yang isinya tidak bisa diperiksa —
+  `.rar`/`.7z`, zip rusak/terenkripsi, tar rusak — diberi temuan
+  **rendah** "isi arsip tidak bisa diperiksa", bukan dianggap bersih
+  diam-diam; zip kosong yang sah tetap bersih.
 - **SVG berskrip:** gambar `.svg` berisi `<script>`, `javascript:`,
   atau penangan kejadian (`onload=` dsb.) → **tinggi**.
 - **Lampiran HTML phishing:** halaman `.html`/`.htm` terlampir
-  dinilai dari ekstensi dan isinya, **bukan** tipe MIME yang diklaim
+  (sejak audit sore 19 Des termasuk arsip halaman `.mhtml`/`.mht`,
+  diperlakukan sama) dinilai dari ekstensi dan isinya, **bukan** tipe MIME yang diklaim
   (jadi `login-bca.html` bertipe `application/octet-stream` tetap
   tertangkap). Berisi kolom password/formulir/skrip/meta refresh
   → **tinggi**; HTML polos tanpa pemicu itu → **sedang**. Tautan di
   dalamnya ikut dipindai analisis tautan.
-- **Berkas pintasan** `.url`/`.webloc` (sekali klik langsung membuka
-  URL di dalamnya): menuju alamat mencurigakan/menyerupai merek,
+- **Berkas pintasan** `.url`/`.webloc` (sejak audit sore 19 Des
+  termasuk `.website`, pintasan Internet Explorer; sekali klik
+  langsung membuka URL di dalamnya): menuju alamat mencurigakan/menyerupai merek,
   shortener, host IP, punycode, atau skema bukan http(s) → **tinggi**;
   menuju alamat biasa → **sedang**; URL-nya tidak terbaca → **rendah**.
   URL di dalamnya juga ikut dipindai analisis tautan.
@@ -490,6 +577,38 @@ Dua putaran audit false-negative diperbaiki dan dikunci unit test:
   ikut dianggap berbahaya, bukan cuma program. PDF bersih, `.doc`
   OLE tanpa makro, dan logo inline PNG tetap bersih.
 
+### Perbaikan audit yang masuk Day-4
+
+Tiga putaran audit false-negative diperbaiki dan dikunci unit test:
+
+- **Audit sore 19 Des 2026:** ekstensi berbahaya yang sebelumnya
+  lolos tanpa temuan kini tertangkap (`.xll`, `.one`, `.chm`,
+  `.iqy`/`.slk`, `.vhd`/`.vhdx`, `.library-ms`/`.search-ms`,
+  `.msix`/`.appx`/`.appxbundle`, `.psm1`/`.psd1`); `.mhtml`/`.mht`
+  diperlakukan seperti lampiran HTML (form password = tinggi) dan
+  `.website` seperti berkas pintasan `.url`; isi program MZ/ELF di
+  ekstensi jinak apa pun (mis. `video.mp4`) = temuan tinggi.
+  Ekspor CSV dibuat anti formula-injection dan aturan batch (hanya
+  `.eml`, symlink keluar tidak diikuti, berkas rusak jadi baris
+  galat, batas 500 berkas/50 MiB, kode keluar batch jelas) berasal
+  dari audit ini juga.
+- **Audit malam 19 Des 2026:** isi `.tar` dan zip bersarang satu
+  level kini diperiksa nama isinya (sebelumnya `dokumen.tar` atau
+  zip-di-dalam-zip berisi `klik.exe` lolos); `.rar`/`.7z` serta zip
+  rusak/terenkripsi ditandai temuan rendah "tidak bisa diperiksa"
+  alih-alih bersih diam-diam; `.xlsb` masuk keluarga makro; halaman
+  HTML form password yang menyamar sebagai gambar (mis.
+  `gambar.png`) tertangkap dari isinya, sedangkan PNG asli tetap
+  bersih.
+- **Audit pagi 20 Des 2026:** semua teks dari email/nama berkas di
+  keluaran teks biasa (`periksa` dan `batch`) kini dibersihkan dari
+  karakter kontrol ANSI, baris baru, dan bidi, sehingga subjek atau
+  nama berkas jahat tidak bisa menyuntik terminal atau memalsukan
+  baris ringkasan/total; JSON tetap terstruktur (kontrol ter-escape
+  oleh `json.dumps`); sel CSV yang diawali whitespace Unicode
+  seperti NBSP lalu `=2+5` juga diberi awalan apostrof. Subjek
+  Bahasa Indonesia yang sah tidak berubah.
+
 ### Skor risiko
 
 Tiap temuan punya bobot menurut tingkatnya: **rendah 5, sedang 15,
@@ -510,6 +629,12 @@ risiko tinggi, di bawah 20 = rendah.
   makro/program yang tersembunyi jauh di belakangnya bisa terlewat.
   Arsip juga hanya didaftar nama isinya tanpa dekompresi, dan token
   aktif PDF di dalam stream terkompresi tidak terlihat.
+- **Isi `.rar`/`.7z` tidak bisa diperiksa** (pustaka standar Python
+  tidak bisa membacanya) — keduanya ditandai temuan rendah, jadi
+  perlakukan lampiran seperti itu dengan ekstra hati-hati. Zip
+  bersarang hanya diperiksa satu level, dan batch hanya memeriksa
+  maksimum 500 berkas `.eml` (masing-masing maksimum 50 MiB) langsung
+  di satu folder, tanpa subfolder.
 - **Tidak ada URL yang dibuka/diklik dan tidak ada lampiran yang
   dieksekusi.** Analisis tautan murni membaca teks URL-nya dan
   analisis lampiran murni membaca bytes-nya; SaringSurel tidak tahu
@@ -527,10 +652,11 @@ risiko tinggi, di bawah 20 = rendah.
 python3 -m unittest discover -s tests -v
 ```
 
-Saat ini ada **96 test** (parser `.eml`, analisis header/autentikasi
+Saat ini ada **118 test** (parser `.eml`, analisis header/autentikasi
 termasuk keselarasan domain, analisis tautan & isi, analisis
-lampiran & laporan Markdown termasuk regresi audit 17–19 Des 2026,
-dan CLI gabungan), semuanya memakai `unittest` dari pustaka standar.
+lampiran & laporan Markdown, mode batch & ekspor CSV, regresi audit
+17–20 Des 2026, dan CLI gabungan), semuanya memakai `unittest` dari
+pustaka standar.
 
 ## Checklist Day-1
 
@@ -589,10 +715,42 @@ dan CLI gabungan), semuanya memakai `unittest` dari pustaka standar.
 - [x] Unit test lampiran & laporan + regresi audit (96 test total)
 - [x] README Day-3 dengan contoh keluaran asli yang dijalankan ulang
 
+## Checklist Day-4
+
+- [x] Perbaikan audit sore 19 Des: ekstensi berbahaya baru
+      (`.xll`/`.one`/`.chm`/`.iqy`/`.slk`/`.vhd`/`.vhdx`/
+      `.library-ms`/`.search-ms`/`.msix`/`.appx`/`.appxbundle`/
+      `.psm1`/`.psd1`); `.mhtml`/`.mht` seperti lampiran HTML;
+      `.website` seperti pintasan; program MZ/ELF di ekstensi jinak
+      apa pun = tinggi; HTML aktif menyamar di ekstensi jinak
+- [x] Perbaikan audit malam 19 Des: isi tar dan zip bersarang satu
+      level diperiksa; `.rar`/`.7z` dan arsip rusak/terenkripsi =
+      temuan rendah tidak-terbaca; `.xlsb` keluarga makro
+- [x] Perbaikan audit pagi 20 Des: teks email/nama berkas di keluaran
+      teks dibersihkan dari ANSI/baris baru/bidi; CSV anti
+      formula-injection termasuk awalan NBSP
+- [x] Modul batch folder: hanya `.eml` langsung di folder, symlink
+      keluar tidak diikuti, berkas rusak jadi baris galat, urutan
+      deterministik, batas 500 berkas/50 MiB
+- [x] Ekspor CSV anti formula-injection (`= + - @ | %` setelah
+      whitespace diberi awalan apostrof, quoting modul `csv`,
+      kontrol/bidi dibuang)
+- [x] CLI `batch FOLDER [--csv berkas.csv] [--json]` dengan kode
+      keluar 1 (ada risiko tinggi) / 0 (bersih) / 2 (folder/berkas
+      bermasalah)
+- [x] Unit test batch, CSV & regresi audit 19–20 Des (118 test total)
+- [x] README final Day-4 dengan contoh keluaran asli yang dijalankan
+      ulang (periksa phishing skor 100 exit 1, resmi skor 0 exit 0,
+      batch folder `contoh/`)
+- [x] Versi 0.2.0 konsisten (pyproject, `saringsurel/__init__.py`,
+      README, `--version`)
+
 ## Roadmap
 
-- **Day-4 — batch & rilis:** mode batch satu folder, ekspor CSV,
-  dokumentasi final, versi 0.2.0.
+Selesai. Day-1 (header & autentikasi), Day-2 (isi & tautan), Day-3
+(lampiran & laporan Markdown), dan Day-4 (batch folder, ekspor CSV,
+dokumentasi final, versi 0.2.0) semuanya sudah terwujud — tidak ada
+roadmap lanjutan yang dijanjikan di repo ini.
 
 ## Lisensi
 
