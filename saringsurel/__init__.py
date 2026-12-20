@@ -1,8 +1,9 @@
 """SaringSurel — penganalisis email phishing offline dari berkas .eml.
 
-Day-1: parser .eml + analisis header dan hasil autentikasi
-(SPF/DKIM/DMARC) + CLI ``periksa``. Analisis isi/tautan menyusul
-Day-2, lampiran Day-3, mode batch dan ekspor Day-4.
+Analisis header/autentikasi (SPF/DKIM/DMARC), isi, tautan, dan
+lampiran, plus laporan Markdown, mode batch satu folder, dan
+ekspor CSV anti formula-injection. Semuanya offline, hanya
+pustaka standar Python.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
