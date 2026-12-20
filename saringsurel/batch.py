@@ -130,12 +130,13 @@ def sel_csv_aman(nilai):
     """Sel CSV aman dari formula injection spreadsheet.
 
     Teks dari email (subjek/pengirim/nama berkas) yang diawali
-    = + - @ (setelah spasi/tab) bisa dijalankan Excel/Sheets
+    = + - @ (setelah whitespace Unicode apa pun, termasuk NBSP)
+    bisa dijalankan Excel/Sheets
     sebagai rumus, jadi diberi awalan apostrof. Karakter
     kontrol/bidi dibuang seperti laporan Markdown.
     """
     teks = bersihkan_teks(nilai)
-    if teks.lstrip(" ")[:1] in ("=", "+", "-", "@", "|", "%"):
+    if teks.lstrip()[:1] in ("=", "+", "-", "@", "|", "%"):
         teks = "'" + teks
     return teks
 
@@ -152,23 +153,31 @@ def tulis_csv(baris_list, tujuan):
 
 
 def tampil_batch(baris_list, dilewati=0):
-    """Ringkasan teks hasil batch, satu baris per berkas."""
+    """Ringkasan teks hasil batch, satu baris per berkas.
+
+    Nama berkas/subjek/pesan galat dari email dibersihkan dulu
+    (kontrol ANSI, newline, bidi dibuang) agar tidak bisa
+    menyuntik terminal atau memalsukan baris ringkasan.
+    """
     baris = []
     for hasil in baris_list:
         if hasil["status"] == "galat":
             baris.append("%s: GALAT — %s"
-                         % (hasil["berkas"], hasil["galat"]))
+                         % (bersihkan_teks(hasil["berkas"]),
+                            bersihkan_teks(hasil["galat"])))
         else:
             baris.append(
                 "%s: skor %d/100 (%s), %d temuan "
                 "(%d tinggi, %d sedang, %d rendah), "
                 "%d lampiran, %d tautan — %s"
-                % (hasil["berkas"], hasil["skor_risiko"],
+                % (bersihkan_teks(hasil["berkas"]),
+                   hasil["skor_risiko"],
                    hasil["tingkat_risiko"], hasil["jumlah_temuan"],
                    hasil["temuan_tinggi"], hasil["temuan_sedang"],
                    hasil["temuan_rendah"], hasil["jumlah_lampiran"],
                    hasil["jumlah_tautan"],
-                   hasil["subjek"] or "(tanpa subjek)"))
+                   bersihkan_teks(hasil["subjek"])
+                   or "(tanpa subjek)"))
     ok = [b for b in baris_list if b["status"] == "ok"]
     tinggi = [b for b in ok if b["tingkat_risiko"] == "tinggi"]
     galat = len(baris_list) - len(ok)
