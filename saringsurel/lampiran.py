@@ -8,6 +8,7 @@ isinya (tanpa dekompresi) agar aman dari zip bomb.
 import io
 import ipaddress
 import re
+import tarfile
 import zipfile
 
 from .header import MEREK, _mengaku_merek
@@ -92,12 +93,68 @@ def _ekstensi(nama_bersih):
 
 
 def _nama_isi_zip(data):
-    """Daftar nama isi zip TANPA mengekstrak/mendekompresi isinya."""
+    """Daftar nama isi zip TANPA mengekstrak isinya ke disk.
+
+    Mengembalikan (nama_isi, ada_terenkripsi), atau None bila zip
+    rusak/tidak terbaca — beda dari zip kosong yang sah ([]).
+    """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as arsip:
-            return [i.filename for i in arsip.infolist()[:1000]]
+            info = arsip.infolist()[:1000]
+            return ([i.filename for i in info],
+                    any(i.flag_bits & 0x1 for i in info))
+    except Exception:
+        return None
+
+
+def _nama_isi_tar(data):
+    """Daftar nama isi tar (termasuk .tar.gz dll) tanpa ekstrak.
+
+    None bila rusak/tidak terbaca.
+    """
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as arsip:
+            return arsip.getnames()[:1000]
+    except Exception:
+        return None
+
+
+def _berbahaya_dalam_arsip(nama_isi):
+    """Nama isi arsip yang berbahaya bila diekstrak lalu dibuka."""
+    return [i for i in nama_isi
+            if _ekstensi(i.strip().rstrip(". "))
+            in EKST_BERBAHAYA | EKST_HTML | EKST_PINTASAN | EKST_MAKRO]
+
+
+def _zip_bersarang_berbahaya(data):
+    """Isi berbahaya di zip bersarang satu level: [(zip_dalam, [nama])].
+
+    Hanya entri .zip berukuran wajar dan tidak terenkripsi yang
+    dibaca (di memori, dibatasi 10 MiB) untuk mendaftar nama
+    isinya; tidak ada yang diekstrak ke disk atau dijalankan.
+    """
+    hasil = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as arsip:
+            for info in arsip.infolist()[:1000]:
+                if not info.filename.lower().endswith(".zip"):
+                    continue
+                if info.flag_bits & 0x1 or info.file_size > 10 * 1024 * 1024:
+                    hasil.append((info.filename, None))
+                    continue
+                try:
+                    dalam = _nama_isi_zip(arsip.read(info))
+                except Exception:
+                    dalam = None
+                if dalam is None:
+                    hasil.append((info.filename, None))
+                else:
+                    berbahaya = _berbahaya_dalam_arsip(dalam[0])
+                    if berbahaya:
+                        hasil.append((info.filename, berbahaya))
     except Exception:
         return []
+    return hasil
 
 
 # Token PDF yang menjalankan kode / membuka berkas lain. Token hanya
@@ -365,32 +422,105 @@ def analisis_lampiran(surel):
                        "(tipe %s)." % (keluarga or "program", lamp.tipe),
                        lamp.tipe)
         # Makro / program di dalam arsip & Office modern: cukup
-        # daftar nama isinya, tanpa dekompresi.
+        # daftar nama isinya, tanpa mengekstrak ke disk.
         if keluarga == "arsip ZIP / Office modern" and lamp.data:
-            isi_zip = _nama_isi_zip(lamp.data)
-            rendah = [i.lower() for i in isi_zip]
-            if any(i.endswith(_MAKRO_ZIP) for i in rendah):
-                tambah("lampiran-makro-tersembunyi", "tinggi",
-                       "Dokumen berisi makro tersembunyi",
-                       "%r berekstensi .%s (seharusnya tanpa makro) "
-                       "tapi di dalamnya ada vbaProject.bin, yaitu "
-                       "makro Office yang bisa menjalankan kode."
-                       % (nama, ekst or "?"), nama)
-            # Isi arsip berbahaya bukan cuma program: halaman HTML
-            # dan berkas pintasan di dalam zip sama-sama jebakan
-            # sekali klik setelah diekstrak.
-            berbahaya = [i for i in isi_zip
-                         if _ekstensi(i.strip().rstrip(". "))
-                         in EKST_BERBAHAYA | EKST_HTML | EKST_PINTASAN
-                         | EKST_MAKRO]
-            if berbahaya and ekst in EKST_ARSIP:
-                tambah("lampiran-arsip-berisi-program", "tinggi",
-                       "Arsip berisi berkas berbahaya",
-                       "Arsip %r berisi berkas program/halaman "
-                       "berbahaya: %s. Jangan ekstrak lalu buka "
-                       "isinya."
-                       % (nama, ", ".join(berbahaya[:5])),
-                       ", ".join(berbahaya[:5]))
+            terbaca = _nama_isi_zip(lamp.data)
+            if terbaca is None:
+                tambah("lampiran-arsip-tidak-terbaca", "rendah",
+                       "Isi arsip tidak bisa diperiksa",
+                       "Arsip %r rusak atau formatnya tidak terbaca, "
+                       "jadi isinya tidak bisa diperiksa. Itu bukan "
+                       "tanda aman — jangan ekstrak lampiran yang "
+                       "tidak kamu harapkan." % nama, nama)
+            else:
+                isi_zip, terenkripsi = terbaca
+                rendah = [i.lower() for i in isi_zip]
+                if any(i.endswith(_MAKRO_ZIP) for i in rendah):
+                    tambah("lampiran-makro-tersembunyi", "tinggi",
+                           "Dokumen berisi makro tersembunyi",
+                           "%r berekstensi .%s (seharusnya tanpa makro) "
+                           "tapi di dalamnya ada vbaProject.bin, yaitu "
+                           "makro Office yang bisa menjalankan kode."
+                           % (nama, ekst or "?"), nama)
+                # Isi arsip berbahaya bukan cuma program: halaman
+                # HTML dan berkas pintasan di dalam zip sama-sama
+                # jebakan sekali klik setelah diekstrak.
+                berbahaya = _berbahaya_dalam_arsip(isi_zip)
+                if berbahaya and ekst in EKST_ARSIP:
+                    tambah("lampiran-arsip-berisi-program", "tinggi",
+                           "Arsip berisi berkas berbahaya",
+                           "Arsip %r berisi berkas program/halaman "
+                           "berbahaya: %s. Jangan ekstrak lalu buka "
+                           "isinya."
+                           % (nama, ", ".join(berbahaya[:5])),
+                           ", ".join(berbahaya[:5]))
+                if terenkripsi:
+                    tambah("lampiran-arsip-tidak-terbaca", "rendah",
+                           "Isi arsip terenkripsi, tidak bisa diperiksa penuh",
+                           "Sebagian isi %r terenkripsi, jadi isinya "
+                           "tidak bisa diperiksa penuh. Arsip "
+                           "terenkripsi dari email tak dikenal pola "
+                           "klasik menyembunyikan program berbahaya "
+                           "dari pemindai." % nama, nama)
+                # Zip di dalam zip: program bisa disembunyikan satu
+                # level lebih dalam dari daftar nama terluar.
+                if ekst in EKST_ARSIP:
+                    for zip_dalam, isi_dalam in \
+                            _zip_bersarang_berbahaya(lamp.data):
+                        if isi_dalam is None:
+                            tambah("lampiran-arsip-tidak-terbaca",
+                                   "rendah",
+                                   "Isi arsip bersarang tidak bisa diperiksa",
+                                   "Di dalam %r ada arsip %r yang "
+                                   "rusak/terenkripsi/terlalu besar, "
+                                   "jadi isinya tidak bisa diperiksa. "
+                                   "Itu bukan tanda aman."
+                                   % (nama, zip_dalam), zip_dalam)
+                        else:
+                            tambah("lampiran-arsip-berisi-program",
+                                   "tinggi",
+                                   "Arsip bersarang berisi berkas berbahaya",
+                                   "Di dalam %r ada arsip %r yang "
+                                   "berisi berkas berbahaya: %s. "
+                                   "Jangan ekstrak lalu buka isinya."
+                                   % (nama, zip_dalam,
+                                      ", ".join(isi_dalam[:5])),
+                                   "%s: %s" % (zip_dalam,
+                                               ", ".join(isi_dalam[:5])))
+        # Arsip tar: daftar namanya dibaca tanpa ekstrak.
+        nama_rendah = bersih.lower()
+        if ekst in ("tar", "tgz") or nama_rendah.endswith(
+                (".tar.gz", ".tar.bz2", ".tar.xz")):
+            isi_tar = _nama_isi_tar(lamp.data) if lamp.data else None
+            if isi_tar is None:
+                tambah("lampiran-arsip-tidak-terbaca", "rendah",
+                       "Isi arsip tidak bisa diperiksa",
+                       "Arsip %r rusak atau formatnya tidak terbaca, "
+                       "jadi isinya tidak bisa diperiksa. Itu bukan "
+                       "tanda aman — jangan ekstrak lampiran yang "
+                       "tidak kamu harapkan." % nama, nama)
+            else:
+                berbahaya = _berbahaya_dalam_arsip(isi_tar)
+                if berbahaya:
+                    tambah("lampiran-arsip-berisi-program", "tinggi",
+                           "Arsip berisi berkas berbahaya",
+                           "Arsip %r berisi berkas program/halaman "
+                           "berbahaya: %s. Jangan ekstrak lalu buka "
+                           "isinya."
+                           % (nama, ", ".join(berbahaya[:5])),
+                           ", ".join(berbahaya[:5]))
+        # RAR/7z tidak bisa didaftar isinya dengan pustaka standar:
+        # katakan terus terang, jangan diam-diam dianggap bersih.
+        if keluarga in ("arsip RAR", "arsip 7z") or (
+                ekst in ("rar", "7z")
+                and keluarga != "arsip ZIP / Office modern"):
+            tambah("lampiran-arsip-tidak-terbaca", "rendah",
+                   "Isi arsip tidak bisa diperiksa",
+                   "Arsip %r berformat RAR/7z yang isinya tidak bisa "
+                   "diperiksa alat ini. Itu bukan tanda aman — "
+                   "program berbahaya sering disembunyikan di arsip "
+                   "seperti ini; jangan ekstrak lampiran yang tidak "
+                   "kamu harapkan." % nama, nama)
         if lamp.terpotong:
             tambah("lampiran-sangat-besar", "rendah",
                    "Lampiran sangat besar, analisis sebagian",
