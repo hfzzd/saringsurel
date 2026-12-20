@@ -23,6 +23,17 @@ _BUANG = re.compile(
     "\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
+def bersihkan_teks(teks):
+    """Satu baris teks bersih: kontrol/bidi/zero-width dibuang.
+
+    Baris baru/tab jadi spasi. Dipakai laporan Markdown dan ekspor
+    CSV agar teks dari email tidak membawa karakter penyamaran.
+    """
+    teks = str(teks if teks is not None else "")
+    teks = teks.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    return _BUANG.sub("", teks)
+
+
 def escape_markdown(teks):
     """Escape satu teks dari email agar aman di Markdown/HTML.
 
@@ -30,9 +41,7 @@ def escape_markdown(teks):
     karakter kontrol/bidi/zero-width dibuang, lalu karakter
     Markdown/HTML di-escape dengan backslash.
     """
-    teks = str(teks if teks is not None else "")
-    teks = teks.replace("\r", " ").replace("\n", " ").replace("\t", " ")
-    teks = _BUANG.sub("", teks)
+    teks = bersihkan_teks(teks)
     hasil = []
     for huruf in teks:
         if huruf in _KARAKTER_ESCAPE:
